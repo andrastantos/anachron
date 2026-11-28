@@ -31,7 +31,7 @@ set DDR_INPUTS [get_ports { dram_data_in[*] } ]
 set DDR_OUTPUTS [get_ports { dram_data_out[*] dram_addr[*] dram_n_cas_* } ]
 
 set INPUTS [get_ports { drq[*] dram_n_wait n_int } ]
-set OUTPUTS [get_ports { dram_n_nren dram_n_ras_a dram_n_ras_b dram_n_we n_dack[*] tc dram_bus_en dram_data_out_en } ]
+set OUTPUTS [get_ports { dram_n_nren dram_n_ras_a dram_n_ras_b dram_n_we dram_n_dack[*] dram_tc dram_bus_en dram_data_out_en } ]
 
 set_input_delay -max 3 -clock clk $DDR_INPUTS
 set_input_delay -min 2 -clock clk $DDR_INPUTS
