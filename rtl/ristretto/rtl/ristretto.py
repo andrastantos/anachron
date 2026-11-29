@@ -5,7 +5,7 @@ Ristretto: a small implementation of the Brew ISA for the Anachron system (doc/s
 BrewV1Top has Espresso's ports and parameters, so it drops into the same system (anachron/rtl/espresso/fpga_top.sv).
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 
-    python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1]     generate SystemVerilog
+    python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1]   generate SystemVerilog
 """
 import sys
 try:
@@ -29,7 +29,7 @@ class BrewV1Top(GenericModule):
     n_int = Input(logic)
 
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
-                  queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True):
+                  queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -38,10 +38,11 @@ class BrewV1Top(GenericModule):
         self.queue_words = queue_words
         self.min_burst = min_burst
         self.rf_latches = rf_latches        # register file in latches (regfile.py)
+        self.queue_latches = queue_latches  # fetch queue in latches (fetch.py)
 
     def body(self):
         bus = BusIf(nram_base=self.nram_base)
-        fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst)
+        fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches)
 
         self.dram <<= bus.dram
@@ -110,4 +111,6 @@ if __name__ == "__main__":
         kw["min_burst"] = int(args[2])
     if len(args) > 3:
         kw["rf_latches"] = args[3] != "0"
+    if len(args) > 4:
+        kw["queue_latches"] = args[4] != "0"
     gen(args[0] if args else "ristretto.sv", **kw)

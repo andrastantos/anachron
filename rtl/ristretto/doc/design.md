@@ -31,6 +31,11 @@ typical corner), so Ristretto spends logic depth instead of registers.
 
 - Queue: a circular buffer of `queue_words` 16-bit entries (default 8) with a read window of three words for the
   execute stage. Each entry carries an access-violation flag (a fetch AV becomes `exc_inst_av` when X reaches it).
+  The entries are latches (`queue_latches=True`, the default), transparent while the clock is low: their data (the
+  bus interface's response register, the AV flag) and enables (response valid, drop, AV push, write pointer) all
+  come from flip-flops, the late redirect is left out of the enable (a word written into an entry a redirect empties
+  is never used), and a word is counted at the next edge, so the execute stage only uses it once its latch has
+  closed: no write register and no bypass. Fetch block 3.79 → 2.76 mm².
 - Bursts: a burst starts when the queue has room for at least `min_burst` words (counting words still to arrive)
   and runs until the queue is full, the end of a 512-byte DRAM page, a taken branch, or the execute stage needing
   the bus for a data access. The bus interface can end a burst after any beat; responses already on their way after

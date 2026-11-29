@@ -2,7 +2,8 @@
 Ristretto's fetch unit: bursts instruction words from the bus into a small queue; the execute stage decodes straight
 out of the queue's first three entries (no instruction register).
 
-* Queue: a circular buffer of `queue_words` 16-bit words (a power of two), each with an access-violation flag.
+* Queue: a circular buffer of `queue_words` 16-bit words (a power of two), each with an access-violation flag; in
+  latches (latches=True, the default) or flip-flops.
   The window w0, w1, w2 is the head and the two words after it; `count` says how many are valid. The execute stage
   pops 1..3 words when it completes an instruction.
 * Bursts: a burst starts when the queue has room for `min_burst` words, counting words still on their way, and the
@@ -47,10 +48,11 @@ class Fetch(GenericModule):
     count = Output(Unsigned(4))          # valid words in the queue (0 .. queue_words)
     pop = Input(Unsigned(2))             # words the execute stage consumes this cycle
 
-    def construct(self, queue_words: int = 8, min_burst: int = 4):
+    def construct(self, queue_words: int = 8, min_burst: int = 4, latches: bool = True):
         assert queue_words in (4, 8), "queue_words must be 4 or 8"
         assert 1 <= min_burst <= queue_words
         self.queue_words = queue_words
+        self.latches = latches
         self.min_burst = min_burst
 
     def body(self):
@@ -118,10 +120,22 @@ class Fetch(GenericModule):
         rd_ptr = Wire(Ptr)
         words = [Wire(Half) for _ in range(n)]
         avs = [Wire(logic) for _ in range(n)]
-        for i in range(n):
-            we = push & (wr_ptr == i)
-            words[i] <<= Reg(self.bus_rsp.data, clock_en=we)
-            avs[i] <<= Reg(av_push, clock_en=we)
+        if self.latches:
+            # Latches, transparent while the clock is low. Their inputs (the bus interface's response register, the
+            # AV flag) and enables (response valid, drop, av_push, the write pointer) all come from flip-flops, so
+            # they have settled before the clock falls; the redirect (late, from the execute stage) is left out: a
+            # word written into an entry that a redirect empties is never used. A word written in the low phase is
+            # counted at the next edge, so the execute stage only uses it once the latch has closed: no bypass.
+            low_phase = ~self.clk
+            for i in range(n):
+                we = low_phase & (rsp_keep | av_push) & (wr_ptr == i)
+                words[i] <<= HighLatch(self.bus_rsp.data, we, reset_port=0)
+                avs[i] <<= HighLatch(av_push, we, reset_port=0)
+        else:
+            for i in range(n):
+                we = push & (wr_ptr == i)
+                words[i] <<= Reg(self.bus_rsp.data, clock_en=we)
+                avs[i] <<= Reg(av_push, clock_en=we)
         wr_ptr <<= Reg(Select(self.redirect, Select(push, wr_ptr, (wr_ptr + 1)[pbits-1:0]), 0))
         rd_ptr <<= Reg(Select(self.redirect, (rd_ptr + self.pop)[pbits-1:0], 0))
         count <<= Reg(Select(self.redirect, (count + push - self.pop)[3:0], 0))
