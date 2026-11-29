@@ -87,9 +87,10 @@ class Execute(GenericModule):
     retire_wr_addr = Output(RegAddr)
     retire_wr_data = Output(Data)
 
-    def construct(self, has_multiply: bool = True, has_shift: bool = True):
+    def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
+        self.rf_latches = rf_latches
 
     def body(self):
         w0, w1, w2 = self.w0, self.w1, self.w2
@@ -201,7 +202,7 @@ class Execute(GenericModule):
                  is_tiny_st | is_tiny_ld | is_ld | is_st | is_inv | is_ind | is_branch) & ~ext_unknown
 
         # ---- register file
-        rf = RegFile()
+        rf = RegFile(latches=self.rf_latches)
         tiny_base = concat("3'b110", fa[0])                       # $fp (12) or $sp (13)
         reads_d = is_st | is_tiny_st | is_csr_wr | is_pc_from_reg | is_tpc_from_reg
         rf.ra_addr <<= Select(is_tiny_st | is_tiny_ld, fa, tiny_base)

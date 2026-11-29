@@ -5,7 +5,7 @@ Ristretto: a small implementation of the Brew ISA for the Anachron system (doc/s
 BrewV1Top has Espresso's ports and parameters, so it drops into the same system (anachron/rtl/espresso/fpga_top.sv).
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 
-    python3 ristretto.py OUT.sv [queue_words] [min_burst]      generate SystemVerilog
+    python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1]     generate SystemVerilog
 """
 import sys
 try:
@@ -29,7 +29,7 @@ class BrewV1Top(GenericModule):
     n_int = Input(logic)
 
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
-                  queue_words: int = 8, min_burst: int = 4):
+                  queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -37,11 +37,12 @@ class BrewV1Top(GenericModule):
         self.has_shift = has_shift
         self.queue_words = queue_words
         self.min_burst = min_burst
+        self.rf_latches = rf_latches        # register file in latches (regfile.py)
 
     def body(self):
         bus = BusIf(nram_base=self.nram_base)
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst)
-        ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift)
+        ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches)
 
         self.dram <<= bus.dram
         bus.fetch_req <<= fetch.bus_req
@@ -96,6 +97,7 @@ def gen(out, **kw):
         return BrewV1Top(**kw)
     be = SystemVerilog()
     be.support_unique_case = False
+    be.support_always_ff = False     # Silicon writes latches as always_comb otherwise, which Yosys and slang reject
     Build.generate_rtl(top, out, back_end=be, name_prefix="ristretto", top_level_prefix=None)
 
 
@@ -106,4 +108,6 @@ if __name__ == "__main__":
         kw["queue_words"] = int(args[1])
     if len(args) > 2:
         kw["min_burst"] = int(args[2])
+    if len(args) > 3:
+        kw["rf_latches"] = args[3] != "0"
     gen(args[0] if args else "ristretto.sv", **kw)

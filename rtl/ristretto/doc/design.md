@@ -40,8 +40,14 @@ typical corner), so Ristretto spends logic depth instead of registers.
 
 ## Register file
 
-15 × 32 flip-flops with two combinational read ports and one write port. (A latch-based file would be ~30% smaller;
-later, once the latch is characterized.)
+15 × 32 latches (`lant1`: 10 tracks against the flip-flop's 18, and no enable multiplexer), two combinational read
+ports, one write port (`rf_latches=True`, the default; `False` gives flip-flops). The execute stage computes the
+write data in the same cycle from register reads, so a latch can't be written in that cycle: the write port is
+registered (37 flip-flops) and the selected latch is transparent while the clock is low in the next cycle, its
+enable decoded from flip-flops and gated with the inverted clock. A read of the register being written in that cycle
+takes the registered data (bypass), so the execute stage sees the same file as with flip-flops. For timing, paths
+from the latches are two-cycle paths (`scripts/ristretto.sdc`): a latch's new value is first used one cycle after it
+opens. On the 1.5 µm library the file is 5.90 mm² against 9.43 with flip-flops.
 
 ## Memory unit (part of X)
 
