@@ -522,11 +522,24 @@ class FetchStage(GenericModule):
     event_fetch = Output(logic)
     event_dropped = Output()
 
-    def construct(self, page_bits: int):
+    def construct(self, page_bits: int, icache_lines: int = 0, icache_line_words: int = 8, icache_cwf: bool = True, icache_abandon: bool = True):
+        # icache_lines == 0: Espresso's instruction buffer; otherwise an instruction cache (icache.py) in its place (Bica)
         self.page_bits = page_bits
+        self.icache_lines = icache_lines
+        self.icache_line_words = icache_line_words
+        self.icache_cwf = icache_cwf
+        self.icache_abandon = icache_abandon
 
     def body(self):
-        inst_buf = InstBuffer(page_bits=self.page_bits)
+        if self.icache_lines == 0:
+            inst_buf = InstBuffer(page_bits=self.page_bits)
+        else:
+            try:
+                from .icache import ICache
+            except ImportError:
+                from icache import ICache
+            inst_buf = ICache(page_bits=self.page_bits, lines=self.icache_lines, line_words=self.icache_line_words,
+                             critical_word_first=self.icache_cwf, abandon_fill=self.icache_abandon)
         inst_queue = InstQueue()
         inst_assemble = InstAssemble()
 

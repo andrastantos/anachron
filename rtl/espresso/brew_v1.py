@@ -43,11 +43,18 @@ class BrewV1Top(GenericModule):
 
     n_int             = Input(logic)
 
-    def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7):
+    def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7, icache_lines: int = 0, icache_line_words: int = 8, icache_cwf: bool = True, icache_abandon: bool = True):
+        # icache_lines != 0 replaces the instruction buffer with an instruction cache of that many lines of
+        # icache_line_words 16-bit words (Bica); 0 is Espresso. icache_cwf: critical word first line fills;
+        # icache_abandon: a taken branch to another line abandons the running fill (icache.py)
         self.nram_base = nram_base
         self.has_multiply = has_multiply
         self.has_shift = has_shift
         self.page_bits = page_bits
+        self.icache_lines = icache_lines
+        self.icache_line_words = icache_line_words
+        self.icache_cwf = icache_cwf
+        self.icache_abandon = icache_abandon
 
         self.csr_cpu_task_mode_page      = 0x8000
         self.csr_cpu_scheduler_mode_page = 0x0000
@@ -72,7 +79,7 @@ class BrewV1Top(GenericModule):
 
     def body(self):
         bus_if = BusIf(nram_base=self.nram_base)
-        pipeline = Pipeline(has_multiply=self.has_multiply, has_shift=self.has_shift, page_bits=self.page_bits)
+        pipeline = Pipeline(has_multiply=self.has_multiply, has_shift=self.has_shift, page_bits=self.page_bits, icache_lines=self.icache_lines, icache_line_words=self.icache_line_words, icache_cwf=self.icache_cwf, icache_abandon=self.icache_abandon)
         dma = CpuDma()
         timer = ApbSimpleTimer()
 

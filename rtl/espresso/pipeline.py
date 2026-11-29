@@ -72,10 +72,14 @@ class Pipeline(GenericModule):
     event_fetch_drop        = Output()
     event_inst_word         = Output()
 
-    def construct(self, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7):
+    def construct(self, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7, icache_lines: int = 0, icache_line_words: int = 8, icache_cwf: bool = True, icache_abandon: bool = True):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
         self.page_bits = page_bits
+        self.icache_lines = icache_lines
+        self.icache_line_words = icache_line_words
+        self.icache_cwf = icache_cwf
+        self.icache_abandon = icache_abandon
 
     def body(self):
         # Instruction pointers
@@ -93,7 +97,7 @@ class Pipeline(GenericModule):
         rf_write = Wire(RegFileWriteBackIf)
 
         # Stages
-        fetch_stage = FetchStage(page_bits=self.page_bits)
+        fetch_stage = FetchStage(page_bits=self.page_bits, icache_lines=self.icache_lines, icache_line_words=self.icache_line_words, icache_cwf=self.icache_cwf, icache_abandon=self.icache_abandon)
         decode_stage = DecodeStage(has_multiply=self.has_multiply, has_shift=self.has_shift)
         execute_stage = ExecuteStage(has_multiply=self.has_multiply, has_shift=self.has_shift)
         result_extend_stage = ResultExtendStage()

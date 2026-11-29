@@ -323,7 +323,14 @@ class top(Module):
         self.timeout = self.default_timeout
 
     def body(self):
-        self.cpu = BrewV1Top(nram_base=self.nram_base >> 26, has_multiply=True, has_shift=True, page_bits=7)
+        # BREW_ICACHE_LINES=N (BREW_ICACHE_LINE_WORDS=M) runs the tests on Bica: an instruction cache instead of the buffer;
+        # BREW_ICACHE_CWF=0 / BREW_ICACHE_ABANDON=0 turn off critical word first fills / abandoning fills (v1)
+        import os
+        self.cpu = BrewV1Top(nram_base=self.nram_base >> 26, has_multiply=True, has_shift=True, page_bits=7,
+                             icache_lines=int(os.environ.get("BREW_ICACHE_LINES", "0")),
+                             icache_line_words=int(os.environ.get("BREW_ICACHE_LINE_WORDS", "8")),
+                             icache_cwf=os.environ.get("BREW_ICACHE_CWF", "1") != "0",
+                             icache_abandon=os.environ.get("BREW_ICACHE_ABANDON", "1") != "0")
         self.dram_l = Dram(name="l")
         self.dram_h = Dram(name="h")
         self.addr_decode = AddressDecode()
