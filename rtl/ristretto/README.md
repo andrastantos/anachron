@@ -1,0 +1,39 @@
+# Ristretto
+
+A second implementation of the Brew ISA for the Anachron system, written from scratch to be small: Espresso's
+external interface (`BrewV1Top`: the DRAM / non-DRAM bus, `drq`, `n_int`; parameters `nram_base`, `has_multiply`,
+`has_shift`) in about half of Espresso's area on the 1.5 µm library (`../../../pdk_15`), for an 8 MHz clock.
+Two pipeline stages: a fetch unit that bursts instruction words into an 8-word queue, and an execute stage that
+decodes, reads registers, computes and writes back in one cycle straight out of the queue. No timer, DMA or event
+counters yet (extension ports are in place).
+
+| Path | Contents |
+|---|---|
+| `doc/spec.md` | what Ristretto implements, with the ISS as the primary source |
+| `doc/design.md` | the microarchitecture |
+| `doc/iss_followups.md` | places where the ISS (or the toolchain) should say more |
+| `rtl/` | Silicon sources: `ristretto.py` (top, `python3 ristretto.py OUT.sv` generates SystemVerilog), `execute.py`, `fetch.py`, `regfile.py`, `bus_if.py`, `rt_types.py` |
+| `tb/` | test bench: `gen_system.py` (the Anachron FPGA system from `../espresso`'s system sources), `build_sim.sh` (Verilator), `elf2mef.py` (memory images), `run.py` (runs programs against the ISS, `--lockstep` compares every instruction) |
+| `tests/` | `hello.s`, `system.s` (TASK mode, exceptions, protection), `gen_random.py` (random programs), `build_opt.sh` + `system.ld` (the C kernels of `brew/benchmarks/opt`) |
+| `scripts/` | `run_tests.sh` (everything), `synth15.sh` (area and timing on the 1.5 µm library) |
+| `build/` | generated files and results (not sources) |
+
+## Using it
+
+    scripts/run_tests.sh            # generate, build the test bench, run all tests (~10 min)
+    scripts/synth15.sh              # area and timing at 1.5 um (~30 s)
+    tb/build_sim.sh ../espresso/anacron_fpga/brew.sv build/obj-espresso    # the same system with Espresso
+    python3 tb/run.py --sim build/obj-espresso/simv PROG.elf
+
+The test bench runs the CPU inside the real Anachron FPGA system (ROM, DRAM model, UART, GPIO) as Verilated
+SystemVerilog, with random initial register values. Programs print through GPIO3 (0x20100) and exit through
+GPIO4 / simctl (0x20200), which both the system and the ISS understand. Requirements: Verilator (OSS CAD Suite in
+`/opt/asic_tools`), the Brew toolchain in `~/brew-toolset`.
+
+Test system limits: 8 KB of ROM at 0; 128 KB of DRAM at 0x0800_0000 usable without reconfiguring the bus (the model
+only connects bank A, and the default bank size puts word-address bit 16 in bank B); the model's DRAM array is
+indexed by the latched row and column, so `elf2mef.py` lays out the images accordingly.
+
+## Status
+
+See `doc/design.md` for the design and the results there and in CLAUDE.md.

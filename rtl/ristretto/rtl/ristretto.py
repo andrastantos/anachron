@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""
+Ristretto: a small implementation of the Brew ISA for the Anachron system (doc/spec.md, doc/design.md).
+
+BrewV1Top has Espresso's ports and parameters, so it drops into the same system (anachron/rtl/espresso/fpga_top.sv).
+The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
+
+    python3 ristretto.py OUT.sv [queue_words] [min_burst]      generate SystemVerilog
+"""
+import sys
+try:
+    from .rt_types import *
+    from .bus_if import BusIf
+    from .fetch import Fetch
+    from .execute import Execute
+except ImportError:
+    from rt_types import *
+    from bus_if import BusIf
+    from fetch import Fetch
+    from execute import Execute
+
+
+class BrewV1Top(GenericModule):
+    clk = ClkPort()
+    rst = RstPort()
+
+    dram = Output(ExternalBusIf)
+    drq = Input(Unsigned(4))             # DMA requests: no DMA controller yet, ignored
+    n_int = Input(logic)
+
+    def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
+                  queue_words: int = 8, min_burst: int = 4):
+        # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
+        # DRAM pages
+        self.nram_base = nram_base
+        self.has_multiply = has_multiply
+        self.has_shift = has_shift
+        self.queue_words = queue_words
+        self.min_burst = min_burst
+
+    def body(self):
+        bus = BusIf(nram_base=self.nram_base)
+        fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst)
+        ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift)
+
+        self.dram <<= bus.dram
+        bus.fetch_req <<= fetch.bus_req
+        fetch.bus_rsp <<= bus.fetch_rsp
+        bus.data_req <<= ex.bus_req
+        ex.bus_rsp <<= bus.data_rsp
+        bus.cfg_write <<= ex.bus_cfg_write
+        bus.cfg_wdata <<= ex.bus_cfg_wdata
+        ex.bus_cfg_rdata <<= bus.cfg_rdata
+
+        fetch.redirect <<= ex.redirect
+        fetch.redirect_addr <<= ex.redirect_addr
+        fetch.redirect_task_mode <<= ex.redirect_task_mode
+        fetch.hold <<= ex.hold
+        fetch.pmem_base <<= ex.pmem_base
+        fetch.pmem_limit <<= ex.pmem_limit
+        ex.w0 <<= fetch.w0
+        ex.w1 <<= fetch.w1
+        ex.w2 <<= fetch.w2
+        ex.av0 <<= fetch.av0
+        ex.av1 <<= fetch.av1
+        ex.av2 <<= fetch.av2
+        ex.count <<= fetch.count
+        fetch.pop <<= ex.pop
+
+        # extension CSR port: nothing attached yet
+        csr_ext = Wire(CsrPortIf)
+        csr_ext <<= ex.csr_ext
+        csr_ext.rdata <<= 0
+        csr_ext.claimed <<= 0
+
+        # n_int: level-sensitive, active low; two synchronizer flip-flops
+        int_sync = Reg(Reg(~self.n_int))
+        ex.int_req <<= int_sync
+
+        self.trace_retire = Wire(logic)
+        self.trace_pc = Wire(Addr)
+        self.trace_exc = Wire(logic)
+        self.trace_wr = Wire(logic)
+        self.trace_wr_addr = Wire(RegAddr)
+        self.trace_wr_data = Wire(Data)
+        self.trace_retire <<= ex.retire
+        self.trace_pc <<= ex.retire_pc
+        self.trace_exc <<= ex.retire_exc
+        self.trace_wr <<= ex.retire_wr
+        self.trace_wr_addr <<= ex.retire_wr_addr
+        self.trace_wr_data <<= ex.retire_wr_data
+
+
+def gen(out, **kw):
+    def top():
+        return BrewV1Top(**kw)
+    be = SystemVerilog()
+    be.support_unique_case = False
+    Build.generate_rtl(top, out, back_end=be, name_prefix="ristretto", top_level_prefix=None)
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    kw = {}
+    if len(args) > 1:
+        kw["queue_words"] = int(args[1])
+    if len(args) > 2:
+        kw["min_burst"] = int(args[2])
+    gen(args[0] if args else "ristretto.sv", **kw)

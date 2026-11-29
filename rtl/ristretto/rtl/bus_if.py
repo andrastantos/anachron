@@ -1,0 +1,250 @@
+"""
+Ristretto's bus interface: the external DRAM / non-DRAM bus, shared by the data port and the fetch port.
+
+Pin behaviour is the Anachron bus (anachron/docs/cpu_espresso/external_bus_timing.rst, memory.rst, uarch.rst):
+
+* DRAM (any address whose bits 27..26 differ from nram_base): page-mode bursts. Row address on the falling edge of
+  n_ras_a or n_ras_b (the bank comes from an address bit chosen by bus_if_cfg_reg.dram_bank_size, swapped by
+  dram_bank_swap), then one column per clock, the low byte with n_cas_0 in the first half of the cycle and the high
+  byte with n_cas_1 in the second half. A burst ends when the requester drops 'valid'; then one precharge cycle.
+* Non-DRAM (bits 27..26 == nram_base): no bursts; 8-bit transfers (a 16-bit request becomes two), n_nren qualifies
+  the cycle, at least one wait state: (address bits 31..28) - 1 internal ones, then n_wait.
+* Refresh: RAS-only cycles on both banks, requested by an 8-bit divider (bus_if_cfg_reg.refresh_counter, default
+  0x80), with an 11-bit row counter; bus_if_cfg_reg.refresh_disable turns it off.
+
+Requesters are served in priority order refresh, data, fetch; arbitration happens in the idle state only, and the
+winner keeps the bus until its burst ends. Read data comes back on the owner's response port two cycles after the
+beat's column cycle. DMA (and external bus masters) are not implemented: n_dack and tc are inactive.
+
+bus_if_cfg_reg (CSR 0x0200): bits 7..0 refresh divider, 8 refresh disable, 10..9 DRAM bank size (0: 128k, 1: 512k,
+2: 2M, 3: 8M per bank: the bank select is word-address bit 16, 18, 20 or 22), 11 bank swap, 12 single bank (both
+n_ras signals select the same bank).
+"""
+try:
+    from .rt_types import *
+except ImportError:
+    from rt_types import *
+
+
+class BusIf(GenericModule):
+    clk = ClkPort()
+    rst = RstPort()
+
+    data_req = Input(BusRequestIf)
+    data_rsp = Output(BusResponseIf)
+    fetch_req = Input(BusRequestIf)
+    fetch_rsp = Output(BusResponseIf)
+
+    # bus_if_cfg_reg
+    cfg_write = Input(logic)
+    cfg_wdata = Input(Data)
+    cfg_rdata = Output(Data)
+
+    dram = Output(ExternalBusIf)
+
+    def construct(self, nram_base: int = 0):
+        self.nram_base = nram_base
+
+    def body(self):
+        # ---- configuration register
+        refresh_divider = Reg(self.cfg_wdata[7:0], clock_en=self.cfg_write, reset_value_port=0x80)
+        refresh_disable = Reg(self.cfg_wdata[8], clock_en=self.cfg_write)
+        bank_size = Reg(self.cfg_wdata[10:9], clock_en=self.cfg_write)
+        bank_swap = Reg(self.cfg_wdata[11], clock_en=self.cfg_write)
+        single_bank = Reg(self.cfg_wdata[12], clock_en=self.cfg_write)
+
+        # ---- refresh request generator
+        refresh_cnt = Wire(Unsigned(8))
+        refresh_req = Wire(logic)
+        refresh_done = Wire(logic)
+        refresh_due = (refresh_cnt == 0) & ~refresh_disable
+        refresh_req <<= Reg(Select(refresh_due, Select(refresh_done, refresh_req, 0), 1))
+        refresh_cnt <<= Reg(Select(refresh_cnt == 0,
+                                   Select(refresh_req, (refresh_cnt - 1)[7:0], refresh_cnt),
+                                   refresh_divider))
+        refresh_row = Wire(Unsigned(11))
+        refresh_row <<= Reg(Select(refresh_done, refresh_row, (refresh_row + 1)[10:0]))
+        self.cfg_rdata <<= concat("19'b0", single_bank, bank_swap, bank_size, refresh_disable, refresh_cnt)
+
+        # ---- state machine
+        class BusState(Enum):
+            idle = 0
+            first = 1           # DRAM: row cycle and first column
+            middle = 2          # DRAM: further columns
+            precharge = 3
+            nr_first = 4        # non-DRAM: address cycle
+            nr_wait = 5         # non-DRAM: wait states, then the (first) byte
+            nr_dual = 6         # non-DRAM 16-bit: gap between the two bytes
+            nr_dual_first = 7
+            nr_dual_wait = 8
+            nr_last = 9
+            refresh = 10
+
+        fsm = FSM()
+        fsm.reset_value <<= BusState.idle
+        fsm.default_state <<= BusState.idle
+        state = Wire()
+        next_state = Wire()
+        state <<= fsm.state
+        next_state <<= fsm.next_state
+        idle = state == BusState.idle
+
+        # owner: 0 fetch, 1 data, 2 refresh (chosen in idle, held until the bus is idle again)
+        owner_comb = SelectFirst(refresh_req, 2, self.data_req.valid, 1, default_port=0)
+        owner = Wire(Unsigned(2))
+        owner <<= Select(idle, Reg(owner_comb, clock_en=idle), owner_comb)
+        is_fetch = owner == 0
+        is_data = owner == 1
+        is_refresh = owner == 2
+
+        req_valid = Select(owner, self.fetch_req.valid, self.data_req.valid, 1)
+        req_addr = Select(owner, self.fetch_req.addr, self.data_req.addr, 0)
+        req_rnw = Select(owner, self.fetch_req.read_not_write, self.data_req.read_not_write, 1)
+        req_byte_en = Select(owner, self.fetch_req.byte_en, self.data_req.byte_en, 0)
+        req_data = Select(owner, self.fetch_req.data, self.data_req.data, 0)
+
+        accept = Wire(logic)
+        accept_states = idle | (state == BusState.first) | (state == BusState.middle)
+        self.fetch_req.ready <<= accept_states & is_fetch
+        self.data_req.ready <<= accept_states & is_data
+        start = idle & req_valid
+        accept <<= req_valid & accept_states & ~is_refresh
+        refresh_done <<= state == BusState.refresh
+
+        req_nram = (req_addr[26:25] == self.nram_base) & ~is_refresh
+        req_dram = ~req_nram & ~is_refresh
+        dram_muxing = Select(start, Reg(req_dram, clock_en=start), req_dram)
+
+        # wait states: address bits 31..28 minus one (0 -> 15)
+        req_ws = (req_addr[30:27] - 1)[3:0]
+        ws_store = Reg(req_ws, clock_en=start)
+        ws = Wire(Unsigned(4))
+        waiting_state = (state == BusState.nr_wait) | (state == BusState.nr_dual_wait)
+        ws <<= Reg(Select(start,
+                          Select(ws == 0,
+                                 (ws - waiting_state)[3:0],
+                                 Select(state == BusState.nr_dual, 0, ws_store)),
+                          req_ws))
+        waiting = ~self.dram.n_wait | (ws != 0)
+        nr_16bit = Wire(logic)
+        nr_16bit <<= Reg((req_byte_en == 3) & req_nram, clock_en=start)
+        nr_access = Wire(logic)
+        nr_access <<= Reg(req_nram, clock_en=start)
+
+        fsm.add_transition(BusState.idle, req_valid & is_refresh, BusState.refresh)
+        fsm.add_transition(BusState.idle, req_valid & req_nram, BusState.nr_first)
+        fsm.add_transition(BusState.idle, req_valid & req_dram, BusState.first)
+        fsm.add_transition(BusState.first, ~req_valid, BusState.precharge)
+        fsm.add_transition(BusState.first, req_valid, BusState.middle)
+        fsm.add_transition(BusState.middle, ~req_valid, BusState.precharge)
+        fsm.add_transition(BusState.precharge, 1, BusState.idle)
+        fsm.add_transition(BusState.nr_first, 1, BusState.nr_wait)
+        fsm.add_transition(BusState.nr_wait, waiting, BusState.nr_wait)
+        fsm.add_transition(BusState.nr_wait, ~waiting & nr_16bit, BusState.nr_dual)
+        fsm.add_transition(BusState.nr_wait, ~waiting & ~nr_16bit, BusState.nr_last)
+        fsm.add_transition(BusState.nr_dual, 1, BusState.nr_dual_first)
+        fsm.add_transition(BusState.nr_dual_first, 1, BusState.nr_dual_wait)
+        fsm.add_transition(BusState.nr_dual_wait, waiting, BusState.nr_dual_wait)
+        fsm.add_transition(BusState.nr_dual_wait, ~waiting, BusState.nr_last)
+        fsm.add_transition(BusState.nr_last, 1, BusState.idle)
+        fsm.add_transition(BusState.refresh, 1, BusState.idle)
+
+        # ---- address
+        bank_sel = Select(bank_size, req_addr[16], req_addr[18], req_addr[20], req_addr[22])
+        bank = Select(start, Reg(bank_sel, clock_en=start), bank_sel)
+        row_in = Select(dram_muxing,
+                        req_addr[21:11],
+                        concat(req_addr[21], req_addr[19], req_addr[17], req_addr[15:8]))
+        row = Wire(Unsigned(11))
+        row <<= Reg(Select(is_refresh, row_in, refresh_row), clock_en=start)
+        col = Wire(Unsigned(11))
+        col <<= Reg(Select(dram_muxing,
+                           req_addr[10:0],
+                           concat(req_addr[20], req_addr[18], req_addr[16], req_addr[7:0])),
+                    clock_en=accept)
+        rnw = Wire(logic)
+        rnw <<= Reg(req_rnw, clock_en=start, reset_value_port=1)
+        drive_data = Wire(logic)
+        drive_data <<= Reg(~req_rnw, clock_en=start)
+        byte_en = Wire(Unsigned(2))
+        byte_en <<= Select(accept, Reg(req_byte_en, clock_en=accept), req_byte_en)
+        wdata = Wire(Half)
+        wdata <<= Reg(Select(req_byte_en[0], concat(req_data[7:0], req_data[7:0]), req_data), clock_en=accept)
+
+        # ---- control pins, registered (glitch-free)
+        ras_active = (next_state == BusState.first) | (next_state == BusState.middle) | (next_state == BusState.precharge)
+        ras_a = Reg((ras_active & ((bank == bank_swap) | (~bank_swap & single_bank))) | (next_state == BusState.refresh))
+        ras_b = Reg((ras_active & ((bank != bank_swap) | (bank_swap & single_bank))) | (next_state == BusState.refresh))
+        n_nren = Wire(logic)
+        n_nren <<= Reg((next_state != BusState.nr_first) & (next_state != BusState.nr_wait) &
+                       (next_state != BusState.nr_dual_first) & (next_state != BusState.nr_dual_wait), reset_value_port=1)
+        nr_cas = ((state == BusState.nr_dual_first) | (state == BusState.nr_first) |
+                  (waiting & ((state == BusState.nr_dual_wait) | (state == BusState.nr_wait))))
+        nr_cas_0 = nr_cas & (~nr_16bit | (state == BusState.nr_first) | (state == BusState.nr_wait))
+        nr_cas_1 = nr_cas & (~nr_16bit | (state == BusState.nr_dual_first) | (state == BusState.nr_dual_wait))
+        nr_n_cas_0 = Wire(logic)
+        nr_n_cas_0 <<= Reg(~nr_cas_0 | ~byte_en[0], reset_value_port=1)
+        nr_n_cas_1 = Wire(logic)
+        nr_n_cas_1 <<= Reg(~nr_cas_1 | ~byte_en[1], reset_value_port=1)
+        no_col = ((next_state == BusState.idle) | (next_state == BusState.precharge) | (next_state == BusState.nr_first) |
+                  (next_state == BusState.nr_wait) | (next_state == BusState.nr_dual) | (next_state == BusState.nr_dual_first) |
+                  (next_state == BusState.nr_dual_wait) | (next_state == BusState.nr_last) | (next_state == BusState.refresh))
+        win_a_0 = Wire(logic)
+        win_a_0 <<= Reg(~byte_en[0] | no_col, reset_value_port=1)
+        win_a_1 = Wire(logic)
+        win_a_1 <<= Reg(~byte_en[1] | no_col, reset_value_port=1)
+        win_b_0 = Wire(logic)
+        win_b_0 <<= NegReg(win_a_0, reset_value_port=1)
+        win_c_1 = Wire(logic)
+        win_c_1 <<= Reg(win_a_1, reset_value_port=1)
+        win_b_1 = Wire(logic)
+        win_b_1 <<= NegReg(win_a_1, reset_value_port=1)
+        dram_n_cas_0 = win_a_0 | win_b_0 | self.clk
+        dram_n_cas_1 = win_b_1 | win_c_1 | ~self.clk
+
+        self.dram.n_ras_a <<= ~ras_a
+        self.dram.n_ras_b <<= ~ras_b
+        self.dram.n_cas_0 <<= dram_n_cas_0 & nr_n_cas_0
+        self.dram.n_cas_1 <<= dram_n_cas_1 & nr_n_cas_1
+        col_neg = NegReg(col)
+        row_phase = ((state == BusState.first) | (state == BusState.nr_first) | (state == BusState.nr_dual_first) |
+                     (state == BusState.refresh)) & self.clk
+        self.dram.addr <<= Select(row_phase, col_neg, row)
+        self.dram.n_we <<= rnw
+        self.dram.data_out_en <<= drive_data
+
+        # write data: low byte in the first half-cycle, high byte in the second; a non-DRAM 16-bit write sends the
+        # low byte in the first transfer and the high byte in the second
+        second_byte = Wire(logic)
+        second_byte <<= Reg(Select(n_nren, second_byte | nr_cas_1, 0))
+        data_out_low = NegReg(Select(nr_access,
+                                     wdata[7:0],
+                                     Select(nr_16bit & (second_byte | nr_cas_1 | ~nr_n_cas_1), wdata[7:0], wdata[15:8])))
+        data_out_high = Reg(Select(nr_access,
+                                   wdata[15:8],
+                                   Select(nr_16bit & (second_byte | nr_cas_1), wdata[7:0], wdata[15:8])))
+        self.dram.data_out <<= Select(self.clk, data_out_low, data_out_high)
+
+        self.dram.n_nren <<= n_nren
+        self.dram.n_dack <<= 0xf
+        self.dram.tc <<= 0
+        self.dram.bus_en <<= 1
+
+        # ---- read data
+        read_beat = ((state == BusState.first) | (state == BusState.middle) |
+                     ((state == BusState.nr_wait) & ~waiting & ~nr_16bit) |
+                     ((state == BusState.nr_dual_wait) & ~waiting)) & rnw
+        din_low = Wire(Byte)
+        din_low <<= Reg(self.dram.data_in, clock_en=(state == BusState.nr_wait) | (state == BusState.first) | (state == BusState.middle))
+        nr_din_high = Reg(self.dram.data_in, clock_en=(state == BusState.nr_dual_wait))
+        din_high = Select(nr_access, NegReg(self.dram.data_in), Select(nr_16bit, din_low, nr_din_high))
+        rsp_data = Wire(Half)
+        rsp_data <<= Reg(Select(byte_en,
+                                0,
+                                concat("8'b0", din_low),
+                                concat("8'b0", din_high),
+                                concat(din_high, din_low)))
+        self.data_rsp.valid <<= Reg(Reg(read_beat & is_data))
+        self.fetch_rsp.valid <<= Reg(Reg(read_beat & is_fetch))
+        self.data_rsp.data <<= rsp_data
+        self.fetch_rsp.data <<= rsp_data

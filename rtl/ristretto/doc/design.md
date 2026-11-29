@@ -1,0 +1,72 @@
+# Ristretto: microarchitecture
+
+Goal: the Brew ISA as specified in `spec.md`, with Espresso's external interface, in about half of Espresso's cell
+area on the 1.5 µm library (`pdk_15/lib/vsclib_abn15.lib`: Espresso is 55.1 mm² of cells), at 8 MHz (125 ns).
+
+## What the area is made of
+
+On the 1.5 µm library a flip-flop (`dfnt1v0x2`, no reset, no enable) is 18 tracks = 6,636 µm²; a 2-input mux is about
+4-5 tracks, a full adder about 9. Logic is cheap, storage is not: Espresso has 2,948 flip-flops (19.6 mm², 36% of its
+area), most of them pipeline registers, queue entries, DMA, timer and event counters. At 125 ns per cycle there is
+time for decode, register read, a 32-bit add and write-back in one cycle (Espresso's worst path is ~57 ns at the
+typical corner), so Ristretto spends logic depth instead of registers.
+
+## Pipeline: two stages
+
+- **Fetch (F)**: fetches 16-bit words in bursts into an instruction queue. No instruction register: the execute stage
+  decodes straight out of the queue's first three entries.
+- **Execute (X)**: in one cycle, decodes the instruction at the head of the queue (once all its words are there),
+  reads the register file, computes (ALU, shifter, branch condition and target), writes the result back and pops the
+  instruction. Exceptions are precise by construction. Instructions that need more cycles keep X in a small state
+  machine and the instruction stays at the head of the queue until it completes:
+  - loads and stores (the address is registered in the first cycle; protection check, translation and the bus
+    access follow; a load writes `$rD` when its data arrives),
+  - `$pc <- mem32[…]`, `call mem32[…]`,
+  - multiply (iterative, 1 bit per cycle, reusing the memory unit's address and data registers),
+  - `woi` (waits for an interrupt).
+- Taken branches, `stm`, exceptions: X pops the instruction, sets the new PC and flushes the queue; fetch restarts
+  at the target in the next cycle.
+
+## Fetch
+
+- Queue: a circular buffer of `queue_words` 16-bit entries (default 8) with a read window of three words for the
+  execute stage. Each entry carries an access-violation flag (a fetch AV becomes `exc_inst_av` when X reaches it).
+- Bursts: a burst starts when the queue has room for at least `min_burst` words (counting words still to arrive)
+  and runs until the queue is full, the end of a 512-byte DRAM page, a taken branch, or the execute stage needing
+  the bus for a data access. The bus interface can end a burst after any beat; responses already on their way after
+  a flush are dropped.
+- TASK mode: the fetch address is translated once per burst (`$tpc` + `csr_pmem_base`, limit check at 1 KB
+  granularity: a burst never crosses a 1 KB boundary because it stops at 512-byte pages).
+
+## Register file
+
+15 × 32 flip-flops with two combinational read ports and one write port. (A latch-based file would be ~30% smaller;
+later, once the latch is characterized.)
+
+## Memory unit (part of X)
+
+One address register and one data register, shared with the multiplier. Alignment check on the logical address,
+TASK-mode limit check and base addition, then one or two bus beats (32-bit = two 16-bit beats in one burst).
+`memll`/`memsc`: one lock register (address and valid bit).
+
+## Bus interface
+
+Pin-compatible with Espresso (`cpu_espresso/external_bus_timing.rst`, `memory.rst`; the waveforms in Espresso's
+`bus_if.py` docstring): DRAM page-mode bursts with both clock edges, two banks with the size and swap settings of
+`bus_if_cfg_reg`, RAS-only refresh from an 8-bit divider, non-DRAM cycles (8-bit, internal wait states from address
+bits 31..28 plus `n_wait`). Requesters in priority order: refresh, (DMA: port reserved), data, fetch.
+
+The bus interface is the one part that follows Espresso's closely: the pin waveforms fix its behaviour, and it was
+written from those waveforms and from the edge choices in Espresso's `bus_if.py` (read as documentation), so its
+state machine has Espresso's structure without the DMA and external-master states. An independent design could
+save some of its area; not done yet.
+
+## CSRs and system
+
+`csr_ecause`, `csr_eaddr`, the four protection registers, `bus_if_cfg_reg`, `csr_mach_arch`, `csr_capability`.
+An extension port (address, strobes, data, "claimed") for the timer, DMA and event counters later. `n_int` is
+synchronized with two flip-flops.
+
+## Parameters
+
+`nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch).
