@@ -9,4 +9,6 @@ sed -e '/^[[:space:]]*initial [^;]*<=[^;]*;[[:space:]]*$/d' $B/ristretto.sv > $B
 # 125 ns (8 MHz); the register file's latches are two-cycle paths (scripts/ristretto.sdc). LIB=... for another corner.
 EXTRA_SDC=$R/scripts/ristretto.sdc $K/scripts/synth15.sh $B/ristretto-clean.sv BrewV1Top $OUT 125 40
 grep -E 'dfnt1v0x2|lant1' $OUT/area.txt
-grep -h 'wire load\|^wns' $OUT/sta-*.log
+grep -h 'wire load\|^wns' $OUT/sta-none.log $OUT/sta-small.log $OUT/sta-medium.log $OUT/sta-large.log
+grep -h 'worst slack' $OUT/sta-hold-*.log | sed 's/^/hold (propagated clocks): /'
+tail -1 $OUT/latch-enables.txt | sed 's/^/latch enables: /'

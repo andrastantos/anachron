@@ -121,16 +121,22 @@ class Fetch(GenericModule):
         words = [Wire(Half) for _ in range(n)]
         avs = [Wire(logic) for _ in range(n)]
         if self.latches:
-            # Latches, transparent while the clock is low. Their inputs (the bus interface's response register, the
-            # AV flag) and enables (response valid, drop, av_push, the write pointer) all come from flip-flops, so
-            # they have settled before the clock falls; the redirect (late, from the execute stage) is left out: a
+            # Latches, transparent while the clock is low. Their enables (response valid, drop, av_push, the write
+            # pointer) all come from flip-flops, so they have settled before the clock falls; the redirect (late, from the execute stage) is left out: a
             # word written into an entry that a redirect empties is never used. A word written in the low phase is
             # counted at the next edge, so the execute stage only uses it once the latch has closed: no bypass.
+            # The data is a falling-edge copy of the response and the AV flag (17 flip-flops): stable from the latch
+            # opening until half a cycle after it closes (the closing comes late, through the gating gate and the
+            # enable's buffers; data straight from the rising-edge response register would violate hold).
+            data_n = Wire(Half)
+            av_n = Wire(logic)
+            data_n <<= NegReg(self.bus_rsp.data)
+            av_n <<= NegReg(av_push)
             low_phase = ~self.clk
             for i in range(n):
                 we = low_phase & (rsp_keep | av_push) & (wr_ptr == i)
-                words[i] <<= HighLatch(self.bus_rsp.data, we, reset_port=0)
-                avs[i] <<= HighLatch(av_push, we, reset_port=0)
+                words[i] <<= HighLatch(data_n, we, reset_port=0)
+                avs[i] <<= HighLatch(av_n, we, reset_port=0)
         else:
             for i in range(n):
                 we = push & (wr_ptr == i)

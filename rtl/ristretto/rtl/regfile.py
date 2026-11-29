@@ -7,8 +7,11 @@ register reads, so a latch can't be written in that cycle (it would be transpare
 port is registered at the clock edge (wr_en_r, wr_addr_r, wr_data_r: 37 flip-flops) and the selected latch is
 transparent while the clock is low in the next cycle: its input then comes from flip-flops only, and its enable is
 decoded from flip-flops and gated with the inverted clock (it falls with the rising edge, before the decode changes,
-so it doesn't glitch; the latch's hold time is negative). A read of the register being written in that cycle gets
-wr_data_r (bypass), so the write is invisible to the execute stage: the file behaves as the flip-flop version does.
+so it doesn't glitch). The latches' data is a falling-edge copy of wr_data_r (wr_data_n: 32 more flip-flops), stable
+from the latch opening until half a cycle after it closes: the closing is late (it comes through the gating gate and
+the enable's buffer tree), so data taken straight from the rising-edge register would violate hold. A read of the
+register being written in that cycle gets wr_data_r (bypass), so the write is invisible to the execute stage: the
+file behaves as the flip-flop version does.
 
 latches=False: 15 x 32 flip-flops with an enable each.
 """
@@ -48,9 +51,15 @@ class RegFile(GenericModule):
         wr_en_r <<= Reg(self.wr_en)
         wr_addr_r <<= Reg(self.wr_addr)
         wr_data_r <<= Reg(self.wr_data)
+        # The latches' data is a copy of wr_data_r taken at the falling edge, as the selected latch opens: it then
+        # stays stable until the next falling edge, half a cycle after the latch closes. Taken straight from
+        # wr_data_r, it would change right after the rising edge, before the latch has closed (the enable reaches
+        # it through the gating gate and a buffer tree): a hold violation.
+        wr_data_n = Wire(Data)
+        wr_data_n <<= NegReg(wr_data_r)
         low_phase = ~self.clk
         for i in range(15):
-            regs[i] <<= HighLatch(wr_data_r, low_phase & wr_en_r & (wr_addr_r == i), reset_port=0)   # no reset: registers are undefined after reset
+            regs[i] <<= HighLatch(wr_data_n, low_phase & wr_en_r & (wr_addr_r == i), reset_port=0)   # no reset: registers are undefined after reset
         def read(addr):
             return Select(wr_en_r & (wr_addr_r == addr), Select(addr, *regs, 0), wr_data_r)
         self.ra_data <<= read(self.ra_addr)

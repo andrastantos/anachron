@@ -35,7 +35,13 @@ typical corner), so Ristretto spends logic depth instead of registers.
   bus interface's response register, the AV flag) and enables (response valid, drop, AV push, write pointer) all
   come from flip-flops, the late redirect is left out of the enable (a word written into an entry a redirect empties
   is never used), and a word is counted at the next edge, so the execute stage only uses it once its latch has
-  closed: no write register and no bypass. Fetch block 3.79 → 2.76 mm².
+  closed: no write register and no bypass. The data is a falling-edge copy of the response and the AV flag (17
+  flip-flops), for the same hold reason as in the register file. Fetch block 3.79 → 2.76 mm².
+
+Every synthesis checks the latches (`pdk_15/scripts/synth15.sh`): hold with propagated clocks (`sta-hold-*.log`) and
+the structure of every latch enable (`latch-enables.txt`, `pdk_15/scripts/check_latch_enables.py`: traced back gate
+by gate, the enable must be held closed by the clock while it is high, each gate having an input pinned by the clock
+at its controlling value).
 - Bursts: a burst starts when the queue has room for at least `min_burst` words (counting words still to arrive)
   and runs until the queue is full, the end of a 512-byte DRAM page, a taken branch, or the execute stage needing
   the bus for a data access. The bus interface can end a burst after any beat; responses already on their way after
@@ -49,7 +55,10 @@ typical corner), so Ristretto spends logic depth instead of registers.
 ports, one write port (`rf_latches=True`, the default; `False` gives flip-flops). The execute stage computes the
 write data in the same cycle from register reads, so a latch can't be written in that cycle: the write port is
 registered (37 flip-flops) and the selected latch is transparent while the clock is low in the next cycle, its
-enable decoded from flip-flops and gated with the inverted clock. A read of the register being written in that cycle
+enable decoded from flip-flops and gated with the inverted clock. Its data is a falling-edge copy of the write data
+(32 more flip-flops), stable from the latch opening until half a cycle after it closes: the latch closes late, after
+the clock has gone through the gating gate and the enable's buffer tree, so data taken from the rising-edge register
+would violate hold (it did, by 5-12 ns with propagated clocks). A read of the register being written in that cycle
 takes the registered data (bypass), so the execute stage sees the same file as with flip-flops. For timing, paths
 from the latches are two-cycle paths (`scripts/ristretto.sdc`): a latch's new value is first used one cycle after it
 opens. On the 1.5 µm library the file is 5.90 mm² against 9.43 with flip-flops.
