@@ -22,9 +22,10 @@
 #   ristretto_din_setup  core delay from the data pins into the sampling flip-flops plus their setup (used only by the
 #                      t_AA and t_RAC checks, which go through the DRAM from an output to an input; measured at the
 #                      slow corner, large wire load: 3.7)
+#   ristretto_cas_fall_pass  1: the pass for the checks against the earliest CAS fall (t_ASC, t_DS); see the end
 foreach {v d} {ristretto_t_cac 50 ristretto_t_aa 100 ristretto_t_rac 100 ristretto_t_asc 0 ristretto_t_cah 15
                ristretto_t_ds 0 ristretto_t_off 0 ristretto_pad_out 0 ristretto_addr_skew 0 ristretto_pad_in 0
-               ristretto_din_setup 3.7} {
+               ristretto_din_setup 3.7 ristretto_cas_fall_pass 0} {
   if {![info exists $v]} { set $v $d }
 }
 
@@ -77,3 +78,17 @@ set_multicycle_path -setup 0 -rise_from [get_clocks clk] -through $ristretto_dou
 set_false_path -setup -rise_from [get_clocks clk] -through $ristretto_dout -to [get_clocks cas0]
 set_false_path -setup -fall_from [get_clocks clk] -through $ristretto_dout -to [get_clocks cas1]
 set_false_path -hold -through $ristretto_dout
+
+# ---- the earliest CAS fall (cells.DramCas, cas_delay > 0). A CAS pin falls through an OR, which falls when its last
+# input falls: the delayed clock. STA's early (minimum) clock arrival takes the earliest input instead, the direct
+# clock input, which can't make CAS fall on its own, so the setup checks against CAS falling (t_ASC, t_DS) would be
+# measured against an edge that doesn't exist. They run in a pass of their own (io_timing.sh) with the inputs that
+# can't end a CAS fall disabled: the direct clock, the window flip-flops and the non-DRAM strobe. Everything else
+# runs with all arcs, where STA's choice is right (the latest fall for t_CAC) or conservative (the earliest rise for
+# the data hold).
+if {$ristretto_cas_fall_pass} {
+  foreach {cell from} {u_or0 a u_or0 c u_or0 d u_nd1 a u_or1 b u_or1 c u_cas0 b u_cas1 b} {
+    set c [get_cells -quiet -hierarchical *cas.$cell]
+    if {[llength $c]} { set_disable_timing -from $from -to z $c }
+  }
+}

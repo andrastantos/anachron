@@ -6,7 +6,7 @@ BrewV1Top has Espresso's ports and parameters, so it drops into the same system 
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 
     python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
-        [load_latches 0/1]   generate SystemVerilog (the last four 0 for FPGA builds)
+        [load_latches 0/1] [cas_delay N]   generate SystemVerilog (the last five 0 for FPGA builds)
 """
 import sys
 try:
@@ -31,7 +31,7 @@ class BrewV1Top(GenericModule):
 
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
-                  clock_gating: bool = True, load_latches: bool = True):
+                  clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -43,8 +43,9 @@ class BrewV1Top(GenericModule):
         self.queue_latches = queue_latches  # fetch queue in latches (fetch.py)
         self.clock_gating = clock_gating    # clock-gated load registers in the execute stage (cells.ClockEnable)
         self.load_latches = load_latches    # load registers as latches where their timing allows (ClockEnable.latch)
-        # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False (plain flip-flops, no
-        # library cells)
+        self.cas_delay = cas_delay          # delay cells in front of the CAS pins' falling edges (cells.DramCas)
+        # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False, cas_delay 0 (plain
+        # flip-flops, no library cells)
 
     def body(self):
         # Reset synchronizer: n_rst may change at any time (button, power-on circuit), but every register resets
@@ -54,7 +55,7 @@ class BrewV1Top(GenericModule):
         # enclosing body's locals before its ports).
         rst = Wire(logic)
         rst <<= Reg(Reg(self.rst, reset_port=0), reset_port=0)
-        bus = BusIf(nram_base=self.nram_base)
+        bus = BusIf(nram_base=self.nram_base, cas_delay=self.cas_delay)
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
                      clock_gating=self.clock_gating, load_latches=self.load_latches)
@@ -133,4 +134,6 @@ if __name__ == "__main__":
         kw["clock_gating"] = args[5] != "0"
     if len(args) > 6:
         kw["load_latches"] = args[6] != "0"
+    if len(args) > 7:
+        kw["cas_delay"] = int(args[7])
     gen(args[0] if args else "ristretto.sv", **kw)

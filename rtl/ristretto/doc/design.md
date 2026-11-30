@@ -104,24 +104,42 @@ written from those waveforms and from the edge choices in Espresso's `bus_if.py`
 state machine has Espresso's structure without the DMA and external-master states. An independent design could
 save some of its area; not done yet.
 
-**DRAM pin timing** (`scripts/ristretto_io.sdc`, `scripts/io_timing.sh SYNTH_DIR [LIB] [WIRE_LOAD]`): the CAS pins
-carry the clock through one gate each, so they are generated clocks; read data is constrained from CAS falling,
-the address and write data against it, t_AA and t_RAC through a measured core input delay. `io_timing.sh` prints
-the largest DRAM parameters the netlist allows (at the core's pins; pad and board delays are SDC parameters).
-At 8 MHz, slow corner, large wire load: t_CAC <= 53.5 ns, t_AA <= 51.7, t_RAC <= 118.4, minus pad and board
-delays. Not met: the column address and write data change at the edge on which their CAS falls (t_ASC -4.9 ns,
-t_DS -2.9 ns: they arrive after CAS), as in Espresso's bus interface. Moving them to the other edge trades the
-setup race for a t_CAH race; open.
+**DRAM pin timing** (`scripts/ristretto_io.sdc`, `scripts/io_timing.sh SYNTH_DIR [LIB] [WIRE_LOAD]`, run by
+`synth15.sh`): the CAS pins carry the clock through gates, so they are generated clocks; read data is constrained from
+CAS falling, the address and write data against it, t_AA and t_RAC through a measured core input delay. `io_timing.sh`
+prints the largest DRAM parameters the netlist allows (at the core's pins; pad and board delays are SDC parameters).
 
-**Glitch-free strobes and reset.** RAS and `n_nren` come straight from flip-flops; each CAS pin is one complex gate,
-`(clk | win_a | win_b) & nr_n_cas` (CAS1 with `~clk`), whose window inputs are a flip-flop and its copy on the other
-edge, so in every reachable transition its inputs change in one direction (checked on the gate netlist with every
-arrival order, over 17 M edges of simulation). Reset in a DRAM burst (`first`, `middle`) ends it the way a dropped
+The column address and the write data change at the clock edge on which their CAS falls (on a double-pumped bus
+the address can't move to the other edge: it would race CAS1's hold instead, and no clock edge falls between the two).
+So each CAS falls `cas_delay` delay cells after its clock edge (`cells.DramCas`: the clock and a delayed copy into
+the CAS gate, which falls when both have fallen and rises with the clock, so the read data is still sampled where
+CAS rises). STA's early clock arrival through such a gate is the undelayed input, which can't end a fall on its own,
+so the setup checks against CAS falling (t_ASC, t_DS) run in a pass of their own with those inputs disabled.
+At 8 MHz, large wire load, typical / slow corner, by `cas_delay`:
+
+| | 0 | 2 | 3 (default) | 4 |
+|---|---|---|---|---|
+| t_CAC <= | 55.3 / 53.5 | 51.5 / 47.1 | 49.1 / 43.6 | 46.7 / 40.2 |
+| t_ASC margin | -3.5 / -4.9 | +3.2 / +4.6 | +5.6 / +8.1 | +8.0 / +11.6 |
+| t_DS margin | -2.0 / -2.9 | +4.7 / +6.6 | +6.8 / +9.4 | +8.9 / +12.3 |
+
+(ns, minus pad and board delays; the margins also absorb the address bus's extra board delay over CAS, the SDC's
+`ristretto_addr_skew`). The typical library is the fastest corner characterized; a faster one shrinks the delay and
+the address path alike. t_AA <= 51.7 and t_RAC <= 118.4 (slow) don't change. The cost besides t_CAC: the CAS pulse
+is the delay shorter (half a cycle minus ~10 ns at slow) and three delay cells (~0.01 mm²).
+
+**Glitch-free strobes and reset.** RAS, `n_nren` and `n_we` come straight from flip-flops; each CAS pin is
+`(clk | clk_d | win_a | win_b) & nr_n_cas` (CAS1 with `~clk`, `~clk_d`), instantiated as library cells
+(`cells.DramCas`) so synthesis can't restructure it. Its window inputs are a flip-flop and its copy on the other
+edge, so in every reachable transition its inputs change in one direction, or a steady input holds the gate (checked
+with every arrival order over the simulation's gate transitions, resets included). Every synthesis checks the
+structure (`scripts/check_strobes.py`, run by `synth15.sh`): each edge-sensitive pin's cone must reach only
+flip-flops and the clock, through unate cells, with each source reaching the pin in one polarity. Reset in a DRAM burst (`first`, `middle`) ends it the way a dropped
 request does: the request is masked, the beat in flight completes, then precharge and idle; the state machine and
 the pin registers reset outside a burst (`brst`), the access's own registers (address, write data, direction) once
 the bus is idle (`drst`). An immediate reset cut CAS0 short (a runt of ~2.7 ns while RAS was low: a byte written
-with whatever was on the bus). Checked with resets injected in every bus state (1 and 4 cycles): no hazard, CAS low
-only with RAS low, RAS, WE and the data drive steady at CAS edges. Non-DRAM cycles and refresh are cut at the reset
+with whatever was on the bus). Checked with resets injected in every bus state (1 and 4 cycles; `tb/reset_test.py`, part of
+`run_tests.sh`): no hazard, CAS low only with RAS low, RAS, WE and the data drive steady at CAS edges. Non-DRAM cycles and refresh are cut at the reset
 edge (clean edges). The test system's DRAM model no longer resets its row latch (`rtl/espresso/fpga_system.py`;
 a DRAM chip has no reset).
 
@@ -164,7 +182,7 @@ latches (`*u_latch`), whose output must settle at the gate's AND within the low 
 
 `nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
 `queue_latches`, `clock_gating`, `load_latches` (the 1.5 µm structures: latch register file, latch fetch queue,
-clock-gated registers, latch load registers; all default on). FPGA builds turn all four off
-(`ristretto.py OUT.sv 8 4 0 0 0 0`): plain flip-flops on
+clock-gated registers, latch load registers; all default on), `cas_delay` (delay cells before the CAS pins'
+falling edges, default 3). FPGA builds turn all five off (`ristretto.py OUT.sv 8 4 0 0 0 0 0`): plain flip-flops on
 one clock, no library cells. `scripts/run_tests.sh` tests both configurations and checks that they run every program
 in the same number of cycles.

@@ -22,8 +22,10 @@ n_ras signals select the same bank).
 """
 try:
     from .rt_types import *
+    from .cells import DramCas
 except ImportError:
     from rt_types import *
+    from cells import DramCas
 
 
 class BusIf(GenericModule):
@@ -42,8 +44,11 @@ class BusIf(GenericModule):
 
     dram = Output(ExternalBusIf)
 
-    def construct(self, nram_base: int = 0):
+    def construct(self, nram_base: int = 0, cas_delay: int = 3):
         self.nram_base = nram_base
+        # cas_delay: delay cells in front of the CAS pins' falling edges (cells.DramCas: explicit cells, the column
+        # address and write data set up before CAS falls); 0: the plain function, no library cells (FPGA builds)
+        self.cas_delay = cas_delay
 
     def body(self):
         # ---- configuration register
@@ -210,13 +215,25 @@ class BusIf(GenericModule):
         win_c_1 <<= Reg(win_a_1, reset_value_port=1, reset_port=brst)
         win_b_1 = Wire(logic)
         win_b_1 <<= NegReg(win_a_1, reset_value_port=1, reset_port=brst)
-        dram_n_cas_0 = win_a_0 | win_b_0 | self.clk
-        dram_n_cas_1 = win_b_1 | win_c_1 | ~self.clk
 
         self.dram.n_ras_a <<= ~ras_a
         self.dram.n_ras_b <<= ~ras_b
-        self.dram.n_cas_0 <<= dram_n_cas_0 & nr_n_cas_0
-        self.dram.n_cas_1 <<= dram_n_cas_1 & nr_n_cas_1
+        # CAS: low in the half cycle the window flip-flops select (CAS0 while the clock is low, CAS1 while it is high),
+        # or while the non-DRAM strobe is low
+        if self.cas_delay:
+            cas = DramCas(delay=self.cas_delay)
+            cas.clk <<= self.clk
+            cas.win_a_0 <<= win_a_0
+            cas.win_b_0 <<= win_b_0
+            cas.nr_n_cas_0 <<= nr_n_cas_0
+            cas.win_b_1 <<= win_b_1
+            cas.win_c_1 <<= win_c_1
+            cas.nr_n_cas_1 <<= nr_n_cas_1
+            self.dram.n_cas_0 <<= cas.n_cas_0
+            self.dram.n_cas_1 <<= cas.n_cas_1
+        else:
+            self.dram.n_cas_0 <<= (win_a_0 | win_b_0 | self.clk) & nr_n_cas_0
+            self.dram.n_cas_1 <<= (win_b_1 | win_c_1 | ~self.clk) & nr_n_cas_1
         col_neg = NegReg(col, reset_port=drst)
         row_phase = ((state == BusState.first) | (state == BusState.nr_first) | (state == BusState.nr_dual_first) |
                      (state == BusState.refresh)) & self.clk

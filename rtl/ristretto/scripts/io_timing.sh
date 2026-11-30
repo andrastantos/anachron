@@ -9,8 +9,8 @@ export PATH=/opt/asic_tools/opensta/bin:$PATH
 S=$(cd "$(dirname "$0")" && pwd)
 K=$(cd "$S/../../../../pdk_15" && pwd)
 DIR=$(realpath "$1"); LIB=${2:-$K/lib/vsclib_abn15.lib}; WL=${3:-large}; PERIOD=${4:-125}
-TCL=$(mktemp --suffix=.tcl)
-trap 'rm -f $TCL' EXIT
+TCL=$(mktemp --suffix=.tcl); TCL2=$(mktemp --suffix=.tcl)
+trap 'rm -f $TCL $TCL2' EXIT
 cat > $TCL <<EOF
 read_liberty $LIB
 read_verilog $DIR/netlist.v
@@ -25,16 +25,20 @@ proc chk {name args} { puts "== \$name"; report_checks {*}\$args -format end -di
 chk cac0 -from [get_clocks cas0] -path_delay max
 chk cac1 -from [get_clocks cas1] -path_delay max
 chk off  -from \$ristretto_din -path_delay min
-chk asc0 -to [get_clocks cas0] -through \$ristretto_addr -path_delay max
-chk asc1 -to [get_clocks cas1] -through \$ristretto_addr -path_delay max
 chk cah0 -to [get_clocks cas0] -through \$ristretto_addr -path_delay min
 chk cah1 -to [get_clocks cas1] -through \$ristretto_addr -path_delay min
 chk aa   -to [get_clocks clk] -through \$ristretto_addr -path_delay max
 chk rac  -to [get_clocks clk] -through [get_ports {dram_n_ras_a dram_n_ras_b}] -path_delay max
+EOF
+# the setup checks against the earliest CAS fall, in a pass of their own (ristretto_io.sdc, ristretto_cas_fall_pass)
+sed -e 's/^\(source .*ristretto_io.sdc\)$/set ristretto_cas_fall_pass 1\n\1/' -e '/^chk /d' -e '/^foreach v /d' $TCL > $TCL2
+cat >> $TCL2 <<EOF
+chk asc0 -to [get_clocks cas0] -through \$ristretto_addr -path_delay max
+chk asc1 -to [get_clocks cas1] -through \$ristretto_addr -path_delay max
 chk ds0  -to [get_clocks cas0] -through \$ristretto_dout -path_delay max
 chk ds1  -to [get_clocks cas1] -through \$ristretto_dout -path_delay max
 EOF
-sta -no_init -no_splash -exit $TCL < /dev/null 2>&1 | awk -v lib="$(basename $LIB)" -v wl=$WL '
+{ sta -no_init -no_splash -exit $TCL < /dev/null 2>&1; sta -no_init -no_splash -exit $TCL2 < /dev/null 2>&1; } | awk -v lib="$(basename $LIB)" -v wl=$WL '
   /^param/ { p[$2] = $3; next }
   /^== / { c = $2; next }
   /\((MET|VIOLATED)\)/ { if (!(c in s)) s[c] = $(NF-1) + 0 }

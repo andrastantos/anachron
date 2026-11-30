@@ -15,7 +15,8 @@ under its prefixed class name (name_prefix), so the definition is a wrapper with
 `PDK15 (defined by the 1.5 um flow, pdk_15/scripts/synth15.sh and hier15.sh, which also read the library with
 `read_liberty -lib`, so the cell is a black box that ABC leaves alone) the wrapper instantiates the cell; otherwise
 (iverilog, Verilator) it is the cell's behaviour. Not `SYNTHESIS: FPGA tools define that too. FPGA builds generate
-without these structures (rf_latches, queue_latches, clock_gating, load_latches off), so they contain no wrappers at all.
+without these structures (rf_latches, queue_latches, clock_gating, load_latches off, cas_delay 0), so they contain no
+wrappers at all.
 """
 try:
     from .rt_types import *
@@ -92,6 +93,72 @@ class ClockGate(GenericModule):
                 f"`else\n"
                 f"\talways @(*) if (!clk) en_l = en;\n"
                 f"\tassign gclk = clk & en_l;\n"
+                f"`endif\n"
+                f"endmodule\n")
+
+
+class DramCas(GenericModule):
+    """The two DRAM CAS pins, with their falling edges delayed (bus_if.py).
+
+    n_cas_0 = (clk | clk_d | win_a_0 | win_b_0) & nr_n_cas_0: low in the low phase of a column cycle (window flip-flops
+    low), or while the non-DRAM strobe is low. n_cas_1 = (~clk | ~clk_d | win_b_1 | win_c_1) & nr_n_cas_1: the same in
+    the high phase. clk_d is the clock through `delay` delay cells (dly2v0x05, ~2.3-2.8 ns each typical, 3.3-3.9 ns
+    slow), so a CAS falls that much after its clock edge, while it still rises with the clock: the column address
+    and the write data, which change at the edge on which their CAS would fall, are set up before it (t_ASC, t_DS),
+    and the read data is still sampled where CAS rises. Costs `delay` cells' worth of t_CAC and CAS pulse width.
+
+    Glitch-free: every input reaches its pin through gates of one polarity (clk and clk_d both positive, through
+    or4 for CAS0, both negative through nd2 for CAS1), and the window inputs are flip-flops whose RTL invariants keep
+    them steady at the clock edge on which the clock input releases the pin (doc/design.md, "Glitch-free strobes").
+    Instantiated as cells (same wrapper scheme as LatchEnable: the cells under `PDK15, the plain function otherwise,
+    without the delay) so synthesis can't restructure them. FPGA builds don't use it (bus_if.py's cas_delay 0)."""
+    clk = Input(logic)
+    win_a_0 = Input(logic)
+    win_b_0 = Input(logic)
+    nr_n_cas_0 = Input(logic)
+    win_b_1 = Input(logic)
+    win_c_1 = Input(logic)
+    nr_n_cas_1 = Input(logic)
+    n_cas_0 = Output(logic)
+    n_cas_1 = Output(logic)
+
+    def construct(self, delay: int = 3):
+        assert delay >= 1
+        self.delay = delay
+
+    def body(self):
+        # placeholder for Silicon's own simulation (no delay); generate() is what's used
+        self.n_cas_0 <<= (self.clk | self.win_a_0 | self.win_b_0) & self.nr_n_cas_0
+        self.n_cas_1 <<= (~self.clk | self.win_b_1 | self.win_c_1) & self.nr_n_cas_1
+
+    def generate(self, netlist, back_end):
+        name = netlist.get_module_class_name(self)
+        chain = "".join(f"\tdly2v0x05 u_dly{i} (.a({'clk' if i == 0 else f'clk_d{i}'}), .z(clk_d{i + 1}));\n"
+                        for i in range(self.delay))
+        wires = ", ".join(f"clk_d{i + 1}" for i in range(self.delay))
+        d = f"clk_d{self.delay}"
+        return (f"module {name} (\n"
+                f"\tinput logic clk,\n"
+                f"\tinput logic win_a_0,\n"
+                f"\tinput logic win_b_0,\n"
+                f"\tinput logic nr_n_cas_0,\n"
+                f"\tinput logic win_b_1,\n"
+                f"\tinput logic win_c_1,\n"
+                f"\tinput logic nr_n_cas_1,\n"
+                f"\toutput logic n_cas_0,\n"
+                f"\toutput logic n_cas_1\n"
+                f");\n"
+                f"`ifdef PDK15\n"
+                f"\tlogic {wires}, w0, clk_hi_n, w1;\n"
+                f"{chain}"
+                f"\tor4v0x1 u_or0 (.a(clk), .b({d}), .c(win_a_0), .d(win_b_0), .z(w0));\n"
+                f"\tan2v0x4 u_cas0 (.a(w0), .b(nr_n_cas_0), .z(n_cas_0));\n"
+                f"\tnd2v0x1 u_nd1 (.a(clk), .b({d}), .z(clk_hi_n));\n"
+                f"\tor3v0x1 u_or1 (.a(clk_hi_n), .b(win_b_1), .c(win_c_1), .z(w1));\n"
+                f"\tan2v0x4 u_cas1 (.a(w1), .b(nr_n_cas_1), .z(n_cas_1));\n"
+                f"`else\n"
+                f"\tassign n_cas_0 = (clk | win_a_0 | win_b_0) & nr_n_cas_0;\n"
+                f"\tassign n_cas_1 = (~clk | win_b_1 | win_c_1) & nr_n_cas_1;\n"
                 f"`endif\n"
                 f"endmodule\n")
 

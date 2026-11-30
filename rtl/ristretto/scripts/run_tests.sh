@@ -1,19 +1,21 @@
 #!/bin/bash
 # run_tests.sh [SEEDS]: generate Ristretto, build the test bench (with the lockstep trace) and run every test:
 # tests/hello.s and tests/system.s in lockstep with the ISS, SEEDS random programs (default 48) in lockstep, and the
-# compiled kernels of brew/benchmarks/opt at -O2 (exit status and output against the ISS), for both the 1.5 um
-# configuration and the FPGA one (results/*-fpga.txt). Results in build/results/.
+# compiled kernels of brew/benchmarks/opt at -O2 (exit status and output against the ISS), and the reset injection
+# test of the DRAM strobes (tb/reset_test.py on two kernels), for both the 1.5 um configuration and the FPGA one
+# (results/*-fpga.txt). Results in build/results/.
 set -e
 R=$(cd "$(dirname "$0")/.." && pwd); B=$R/build
 N=${1:-48}
 mkdir -p $B/results $B/rnd
+rm -f $B/sys/sim_top.sv                 # regenerate the test system (tb/gen_system.py), in case it changed
 for s in $(seq 1 $N); do python3 $R/tests/gen_random.py $s > $B/rnd/r$s.s; done
 $R/tests/build_opt.sh $B/opt -O2
 # Two variants: the 1.5 um configuration (latch register file and queue, clock gating: the defaults) and the FPGA one
 # (all three off: plain flip-flops, no library cells), each with its own generated RTL and simulator.
 for V in asic fpga; do
   if [ $V = asic ]; then SV=ristretto.sv; OBJ=obj-ristretto; ARGS=""; SUF=""
-  else SV=ristretto-fpga.sv; OBJ=obj-ristretto-fpga; ARGS="8 4 0 0 0 0"; SUF="-fpga"; fi
+  else SV=ristretto-fpga.sv; OBJ=obj-ristretto-fpga; ARGS="8 4 0 0 0 0 0"; SUF="-fpga"; fi
   (cd $B && python3 $R/rtl/ristretto.py $SV $ARGS > gen$SUF.log 2>&1)
   $R/tb/build_sim.sh $B/$SV $B/$OBJ +define+RISTRETTO_TRACE
   SIM="--sim $B/$OBJ/simv"
@@ -22,7 +24,9 @@ for V in asic fpga; do
     | grep -E '^(PASS|FAIL)|lockstep' | sort > $B/results/random$SUF.txt || true
   ls $B/opt/*.elf | xargs -P 6 -n 5 python3 $R/tb/run.py $SIM --timeout-ns 4000000000 | grep -E '^(PASS|FAIL)' | sort \
     > $B/results/opt$SUF.txt || true
-  for f in directed random opt; do echo "$V $f: $(grep -c '^PASS' $B/results/$f$SUF.txt) pass, $(grep -c '^FAIL' $B/results/$f$SUF.txt) fail"; done
+  $R/tb/build_sim.sh $B/$SV $B/$OBJ-reset +define+RISTRETTO_RESET_TEST
+  python3 $R/tb/reset_test.py --sim $B/$OBJ-reset/simv $B/opt/memops-O2.elf $B/opt/matmul-O2.elf > $B/results/reset$SUF.txt || true
+  for f in directed random opt reset; do echo "$V $f: $(grep -c '^PASS' $B/results/$f$SUF.txt) pass, $(grep -c '^FAIL' $B/results/$f$SUF.txt) fail"; done
 done
 # the variants must run every program in the same number of cycles
 for f in directed random opt; do

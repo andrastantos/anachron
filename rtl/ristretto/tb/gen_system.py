@@ -47,5 +47,73 @@ trace = """
                   dut.brew.trace_wr_addr, dut.brew.trace_wr_data);
 `endif
 """
-top = top.replace("endmodule", trace + "endmodule")
+# Reset injection (Ristretto; build with -DRISTRETTO_RESET_TEST, run by tb/reset_test.py). For each of 7 bus states
+# (DRAM write burst first / middle cycle, read burst first / middle, precharge, non-DRAM wait, refresh: bus_if.py's
+# BusState numbers), at a random point of the (restarted) program, wait for a cycle in that state and force the
+# core's reset during it (sampled at the edge ending it), for 1 cycle, then all 7 again for 4 cycles. The reset is
+# forced on the output of the core's reset synchronizer (rst_1 in the generated BrewV1Top; a reset at the pin would
+# land two cycles later, in another state), so every unit sees it as it would a pin reset. inject.txt logs the
+# injections; pins.txt has, after every clock edge (the first 100,000 cycles, then from each injection to 30 cycles
+# after it; "gap" between the stretches), the core's reset, the CAS gates' flip-flop inputs (win_a_0 win_b_0
+# nr_n_cas_0, win_b_1 win_c_1 nr_n_cas_1), n_ras_a/b, n_we, data_out_en, n_nren and the bus state.
+reset_test = """
+`ifdef RISTRETTO_RESET_TEST
+    integer inj_fd, pins_fd;
+    bit log_init = 1, log_on = 0;
+    int log_hold = 0;
+    function automatic bit inj_cond(int k);
+        logic [3:0] st;
+        st = dut.brew.bus1.state;
+        case (k)
+            0: return st == 1 && !dut.brew.bus1.rnw;      // first, write
+            1: return st == 2 && !dut.brew.bus1.rnw;      // middle, write
+            2: return st == 1 && dut.brew.bus1.rnw;       // first, read
+            3: return st == 2 && dut.brew.bus1.rnw;       // middle, read
+            4: return st == 3;                            // precharge
+            5: return st == 5;                            // nr_wait
+            6: return st == 10;                           // refresh
+            default: return 0;
+        endcase
+    endfunction
+    initial begin
+        int waited;
+        inj_fd = $fopen("inject.txt", "w");
+        #2000;
+        for (int rep = 0; rep < 2; rep++)
+            for (int k = 0; k < 7; k++) begin
+                waited = 0;
+                repeat (300 + $urandom % 5000) @(posedge clk);  // a random point in the restarted program
+                do begin @(posedge clk); #1; waited++; end while (!inj_cond(k) && waited < 200000);
+                if (inj_cond(k)) begin
+                    log_on = 1;
+                    force dut.brew.rst_1 = 1;
+                    $fdisplay(inj_fd, "%0t cond %0d len %0d", $time, k, rep ? 4 : 1);
+                    repeat (rep ? 4 : 1) @(posedge clk);
+                    #1 release dut.brew.rst_1;
+                    log_hold = 30;
+                end else
+                    $fdisplay(inj_fd, "%0t cond %0d not found", $time, k);
+            end
+        $fdisplay(inj_fd, "done");
+        $fflush(inj_fd);
+    end
+    initial begin pins_fd = $fopen("pins.txt", "w"); repeat (100000) @(posedge clk); log_init = 0; end
+    always @(posedge clk) if (log_hold > 0) begin
+        log_hold--;
+        if (log_hold == 0) log_on = 0;
+    end
+    bit was_logging = 1;
+    always @(posedge clk or negedge clk) begin
+        if (was_logging && !(log_init || log_on)) $fdisplay(pins_fd, "gap");
+        was_logging = log_init || log_on;
+    end
+    always @(posedge clk or negedge clk) if (log_init || log_on)
+        #2 $fdisplay(pins_fd, "%s %b %b%b%b %b%b%b %b%b %b %b %b %0d", clk ? "r" : "f", dut.brew.trace_rst,
+                     dut.brew.bus1.win_a_0, dut.brew.bus1.win_b_0, dut.brew.bus1.nr_n_cas_0,
+                     dut.brew.bus1.win_b_1, dut.brew.bus1.win_c_1, dut.brew.bus1.nr_n_cas_1,
+                     dut.brew.dram_n_ras_a, dut.brew.dram_n_ras_b, dut.brew.dram_n_we, dut.brew.dram_data_out_en,
+                     dut.brew.dram_n_nren, dut.brew.bus1.state);
+`endif
+"""
+top = top.replace("endmodule", trace + reset_test + "endmodule")
 (out / "sim_top.sv").write_text(top)
