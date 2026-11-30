@@ -671,8 +671,9 @@ module Dram_2 (
 	logic u14_output_port;
 	logic latch_col;
 	logic [7:0] row_addr;
-	logic [7:0] u18_output_port;
+	logic [7:0] u19_output_port;
 	logic [7:0] col_addr;
+	logic u22_output_port;
 
 	assign n_is_write = n_cas | n_ras | n_we;
 	always_ff @(posedge clk) u2_output_port <= rst ? 1'h1 : n_is_write;
@@ -686,9 +687,9 @@ module Dram_2 (
 	always_ff @(posedge clk) u14_output_port <= rst ? 1'h0 : u12_output_port;
 	assign latch_row = u9_output_port &  ~ u7_output_port;
 	assign latch_col = u14_output_port &  ~ u12_output_port;
-	always_ff @(posedge clk) u18_output_port <= rst ? 8'h0 : latch_col ? addr : u18_output_port;
-	always_ff @(posedge clk) row_addr <= rst ? 8'h0 : latch_row ? addr : row_addr;
-	assign col_addr = latch_col ? addr : u18_output_port;
+	always_ff @(posedge clk) u19_output_port <= rst ? 8'h0 : latch_col ? addr : u19_output_port;
+	always_ff @(posedge clk) row_addr <= u22_output_port ? 8'h0 : latch_row ? addr : row_addr;
+	assign col_addr = latch_col ? addr : u19_output_port;
 	assign do_write = u4_output_port &  ~ u2_output_port;
 
 	Memory_2 mem (
@@ -699,6 +700,7 @@ module Dram_2 (
 		.write_en(do_write)
 	);
 
+	assign u22_output_port = 1'h0;
 endmodule
 
 
@@ -727,8 +729,9 @@ module Dram (
 	logic u14_output_port;
 	logic latch_col;
 	logic [7:0] row_addr;
-	logic [7:0] u18_output_port;
+	logic [7:0] u19_output_port;
 	logic [7:0] col_addr;
+	logic u22_output_port;
 
 	assign n_is_write = n_cas | n_ras | n_we;
 	always_ff @(posedge clk) u2_output_port <= rst ? 1'h1 : n_is_write;
@@ -742,9 +745,9 @@ module Dram (
 	always_ff @(posedge clk) u14_output_port <= rst ? 1'h0 : u12_output_port;
 	assign latch_row = u9_output_port &  ~ u7_output_port;
 	assign latch_col = u14_output_port &  ~ u12_output_port;
-	always_ff @(posedge clk) u18_output_port <= rst ? 8'h0 : latch_col ? addr : u18_output_port;
-	always_ff @(posedge clk) row_addr <= rst ? 8'h0 : latch_row ? addr : row_addr;
-	assign col_addr = latch_col ? addr : u18_output_port;
+	always_ff @(posedge clk) u19_output_port <= rst ? 8'h0 : latch_col ? addr : u19_output_port;
+	always_ff @(posedge clk) row_addr <= u22_output_port ? 8'h0 : latch_row ? addr : row_addr;
+	assign col_addr = latch_col ? addr : u19_output_port;
 	assign do_write = u4_output_port &  ~ u2_output_port;
 
 	Memory_2 mem (
@@ -755,6 +758,7 @@ module Dram (
 		.write_en(do_write)
 	);
 
+	assign u22_output_port = 1'h0;
 endmodule
 
 
@@ -783,7 +787,9 @@ module BrewV1Top (
 	input logic n_int
 );
 
-	logic u2_output_port;
+	logic u_output_port;
+	logic rst_1;
+	logic u6_output_port;
 	logic cpu_task_mode_csr_if_psel;
 	logic csr_cpu_task_mode_psel;
 	logic cpu_scheduler_mode_csr_if_psel;
@@ -798,31 +804,31 @@ module BrewV1Top (
 	logic [31:0] csr_if_prdata;
 	logic csr_if_pready;
 	logic event_write_strobe;
-	logic [4:0] u38_output_port;
-	logic [32:0] u40_output_port;
+	logic [4:0] u42_output_port;
+	logic [32:0] u44_output_port;
 	logic [31:0] event_cnt_0;
-	logic [4:0] u44_output_port;
-	logic [32:0] u46_output_port;
+	logic [4:0] u48_output_port;
+	logic [32:0] u50_output_port;
 	logic [31:0] event_cnt_1;
-	logic [4:0] u50_output_port;
-	logic [32:0] u52_output_port;
+	logic [4:0] u54_output_port;
+	logic [32:0] u56_output_port;
 	logic [31:0] event_cnt_2;
-	logic [4:0] u56_output_port;
-	logic [32:0] u58_output_port;
+	logic [4:0] u60_output_port;
+	logic [32:0] u62_output_port;
 	logic [31:0] event_cnt_3;
-	logic [4:0] u62_output_port;
-	logic [32:0] u64_output_port;
+	logic [4:0] u66_output_port;
+	logic [32:0] u68_output_port;
 	logic [31:0] event_cnt_4;
-	logic [4:0] u68_output_port;
-	logic [32:0] u70_output_port;
+	logic [4:0] u72_output_port;
+	logic [32:0] u74_output_port;
 	logic [31:0] event_cnt_5;
-	logic [4:0] u74_output_port;
-	logic [32:0] u76_output_port;
+	logic [4:0] u78_output_port;
+	logic [32:0] u80_output_port;
 	logic [31:0] event_cnt_6;
-	logic [4:0] u80_output_port;
-	logic [32:0] u82_output_port;
+	logic [4:0] u84_output_port;
+	logic [32:0] u86_output_port;
 	logic [31:0] event_cnt_7;
-	logic [31:0] u85_output_port;
+	logic [31:0] u89_output_port;
 	logic [31:0] event_prdata;
 	logic event_enabled;
 	logic [4:0] event_select_0;
@@ -842,6 +848,8 @@ module BrewV1Top (
 	logic [17:0] dmem_limit;
 	logic cpu_task_mode_csr_if_pready;
 	logic cpu_scheduler_mode_csr_if_pready;
+	logic u234_output_port;
+	logic u235_output_port;
 	logic event_fetch_wait_on_bus;
 	logic event_decode_wait_on_rf;
 	logic event_execute;
@@ -916,6 +924,8 @@ module BrewV1Top (
 	logic [31:0] bus_if_reg_if_prdata;
 	logic [15:0] bus_to_fetch_data;
 
+	always_ff @(posedge clk) u_output_port <= u234_output_port ? 1'h0 : rst;
+	always_ff @(posedge clk) rst_1 <= u235_output_port ? 1'h0 : u_output_port;
 	assign csr_dma_psel = csr_if_psel & csr_if_paddr[15:8] == 2'h3;
 	assign dma_reg_if_paddr = csr_if_paddr[4:0];
 	assign csr_bus_if_psel = csr_if_psel & csr_if_paddr[15:8] == 2'h2;
@@ -943,200 +953,200 @@ module BrewV1Top (
 		(csr_cpu_scheduler_mode_psel ? cpu_scheduler_mode_csr_if_pready : 1'b0) ;
 	always @(*) begin
 		case (event_select_0)
-			5'd0: u38_output_port = 1'h1;
-			5'd1: u38_output_port = event_fetch_wait_on_bus;
-			5'd2: u38_output_port = event_decode_wait_on_rf;
-			5'd3: u38_output_port = event_mem_wait_on_bus;
-			5'd4: u38_output_port = event_branch_taken;
-			5'd5: u38_output_port = event_branch;
-			5'd6: u38_output_port = event_load;
-			5'd7: u38_output_port = event_store;
-			5'd8: u38_output_port = event_load | event_store;
-			5'd9: u38_output_port = event_execute;
-			5'd10: u38_output_port = event_bus_idle;
-			5'd11: u38_output_port = event_fetch;
-			5'd12: u38_output_port = event_fetch_drop;
-			5'd13: u38_output_port = event_inst_word;
-			default: u38_output_port = 5'hx;
+			5'd0: u42_output_port = 1'h1;
+			5'd1: u42_output_port = event_fetch_wait_on_bus;
+			5'd2: u42_output_port = event_decode_wait_on_rf;
+			5'd3: u42_output_port = event_mem_wait_on_bus;
+			5'd4: u42_output_port = event_branch_taken;
+			5'd5: u42_output_port = event_branch;
+			5'd6: u42_output_port = event_load;
+			5'd7: u42_output_port = event_store;
+			5'd8: u42_output_port = event_load | event_store;
+			5'd9: u42_output_port = event_execute;
+			5'd10: u42_output_port = event_bus_idle;
+			5'd11: u42_output_port = event_fetch;
+			5'd12: u42_output_port = event_fetch_drop;
+			5'd13: u42_output_port = event_inst_word;
+			default: u42_output_port = 5'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_cnt_0 <= rst ? 32'h0 : event_enabled ? u40_output_port[31:0] : event_cnt_0;
+	always_ff @(posedge clk) event_cnt_0 <= rst_1 ? 32'h0 : event_enabled ? u44_output_port[31:0] : event_cnt_0;
 	always @(*) begin
 		case (event_select_1)
-			5'd0: u44_output_port = 1'h1;
-			5'd1: u44_output_port = event_fetch_wait_on_bus;
-			5'd2: u44_output_port = event_decode_wait_on_rf;
-			5'd3: u44_output_port = event_mem_wait_on_bus;
-			5'd4: u44_output_port = event_branch_taken;
-			5'd5: u44_output_port = event_branch;
-			5'd6: u44_output_port = event_load;
-			5'd7: u44_output_port = event_store;
-			5'd8: u44_output_port = event_load | event_store;
-			5'd9: u44_output_port = event_execute;
-			5'd10: u44_output_port = event_bus_idle;
-			5'd11: u44_output_port = event_fetch;
-			5'd12: u44_output_port = event_fetch_drop;
-			5'd13: u44_output_port = event_inst_word;
-			default: u44_output_port = 5'hx;
+			5'd0: u48_output_port = 1'h1;
+			5'd1: u48_output_port = event_fetch_wait_on_bus;
+			5'd2: u48_output_port = event_decode_wait_on_rf;
+			5'd3: u48_output_port = event_mem_wait_on_bus;
+			5'd4: u48_output_port = event_branch_taken;
+			5'd5: u48_output_port = event_branch;
+			5'd6: u48_output_port = event_load;
+			5'd7: u48_output_port = event_store;
+			5'd8: u48_output_port = event_load | event_store;
+			5'd9: u48_output_port = event_execute;
+			5'd10: u48_output_port = event_bus_idle;
+			5'd11: u48_output_port = event_fetch;
+			5'd12: u48_output_port = event_fetch_drop;
+			5'd13: u48_output_port = event_inst_word;
+			default: u48_output_port = 5'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_cnt_1 <= rst ? 32'h0 : event_enabled ? u46_output_port[31:0] : event_cnt_1;
+	always_ff @(posedge clk) event_cnt_1 <= rst_1 ? 32'h0 : event_enabled ? u50_output_port[31:0] : event_cnt_1;
 	always @(*) begin
 		case (event_select_2)
-			5'd0: u50_output_port = 1'h1;
-			5'd1: u50_output_port = event_fetch_wait_on_bus;
-			5'd2: u50_output_port = event_decode_wait_on_rf;
-			5'd3: u50_output_port = event_mem_wait_on_bus;
-			5'd4: u50_output_port = event_branch_taken;
-			5'd5: u50_output_port = event_branch;
-			5'd6: u50_output_port = event_load;
-			5'd7: u50_output_port = event_store;
-			5'd8: u50_output_port = event_load | event_store;
-			5'd9: u50_output_port = event_execute;
-			5'd10: u50_output_port = event_bus_idle;
-			5'd11: u50_output_port = event_fetch;
-			5'd12: u50_output_port = event_fetch_drop;
-			5'd13: u50_output_port = event_inst_word;
-			default: u50_output_port = 5'hx;
+			5'd0: u54_output_port = 1'h1;
+			5'd1: u54_output_port = event_fetch_wait_on_bus;
+			5'd2: u54_output_port = event_decode_wait_on_rf;
+			5'd3: u54_output_port = event_mem_wait_on_bus;
+			5'd4: u54_output_port = event_branch_taken;
+			5'd5: u54_output_port = event_branch;
+			5'd6: u54_output_port = event_load;
+			5'd7: u54_output_port = event_store;
+			5'd8: u54_output_port = event_load | event_store;
+			5'd9: u54_output_port = event_execute;
+			5'd10: u54_output_port = event_bus_idle;
+			5'd11: u54_output_port = event_fetch;
+			5'd12: u54_output_port = event_fetch_drop;
+			5'd13: u54_output_port = event_inst_word;
+			default: u54_output_port = 5'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_cnt_2 <= rst ? 32'h0 : event_enabled ? u52_output_port[31:0] : event_cnt_2;
+	always_ff @(posedge clk) event_cnt_2 <= rst_1 ? 32'h0 : event_enabled ? u56_output_port[31:0] : event_cnt_2;
 	always @(*) begin
 		case (event_select_3)
-			5'd0: u56_output_port = 1'h1;
-			5'd1: u56_output_port = event_fetch_wait_on_bus;
-			5'd2: u56_output_port = event_decode_wait_on_rf;
-			5'd3: u56_output_port = event_mem_wait_on_bus;
-			5'd4: u56_output_port = event_branch_taken;
-			5'd5: u56_output_port = event_branch;
-			5'd6: u56_output_port = event_load;
-			5'd7: u56_output_port = event_store;
-			5'd8: u56_output_port = event_load | event_store;
-			5'd9: u56_output_port = event_execute;
-			5'd10: u56_output_port = event_bus_idle;
-			5'd11: u56_output_port = event_fetch;
-			5'd12: u56_output_port = event_fetch_drop;
-			5'd13: u56_output_port = event_inst_word;
-			default: u56_output_port = 5'hx;
+			5'd0: u60_output_port = 1'h1;
+			5'd1: u60_output_port = event_fetch_wait_on_bus;
+			5'd2: u60_output_port = event_decode_wait_on_rf;
+			5'd3: u60_output_port = event_mem_wait_on_bus;
+			5'd4: u60_output_port = event_branch_taken;
+			5'd5: u60_output_port = event_branch;
+			5'd6: u60_output_port = event_load;
+			5'd7: u60_output_port = event_store;
+			5'd8: u60_output_port = event_load | event_store;
+			5'd9: u60_output_port = event_execute;
+			5'd10: u60_output_port = event_bus_idle;
+			5'd11: u60_output_port = event_fetch;
+			5'd12: u60_output_port = event_fetch_drop;
+			5'd13: u60_output_port = event_inst_word;
+			default: u60_output_port = 5'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_cnt_3 <= rst ? 32'h0 : event_enabled ? u58_output_port[31:0] : event_cnt_3;
+	always_ff @(posedge clk) event_cnt_3 <= rst_1 ? 32'h0 : event_enabled ? u62_output_port[31:0] : event_cnt_3;
 	always @(*) begin
 		case (event_select_4)
-			5'd0: u62_output_port = 1'h1;
-			5'd1: u62_output_port = event_fetch_wait_on_bus;
-			5'd2: u62_output_port = event_decode_wait_on_rf;
-			5'd3: u62_output_port = event_mem_wait_on_bus;
-			5'd4: u62_output_port = event_branch_taken;
-			5'd5: u62_output_port = event_branch;
-			5'd6: u62_output_port = event_load;
-			5'd7: u62_output_port = event_store;
-			5'd8: u62_output_port = event_load | event_store;
-			5'd9: u62_output_port = event_execute;
-			5'd10: u62_output_port = event_bus_idle;
-			5'd11: u62_output_port = event_fetch;
-			5'd12: u62_output_port = event_fetch_drop;
-			5'd13: u62_output_port = event_inst_word;
-			default: u62_output_port = 5'hx;
+			5'd0: u66_output_port = 1'h1;
+			5'd1: u66_output_port = event_fetch_wait_on_bus;
+			5'd2: u66_output_port = event_decode_wait_on_rf;
+			5'd3: u66_output_port = event_mem_wait_on_bus;
+			5'd4: u66_output_port = event_branch_taken;
+			5'd5: u66_output_port = event_branch;
+			5'd6: u66_output_port = event_load;
+			5'd7: u66_output_port = event_store;
+			5'd8: u66_output_port = event_load | event_store;
+			5'd9: u66_output_port = event_execute;
+			5'd10: u66_output_port = event_bus_idle;
+			5'd11: u66_output_port = event_fetch;
+			5'd12: u66_output_port = event_fetch_drop;
+			5'd13: u66_output_port = event_inst_word;
+			default: u66_output_port = 5'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_cnt_4 <= rst ? 32'h0 : event_enabled ? u64_output_port[31:0] : event_cnt_4;
+	always_ff @(posedge clk) event_cnt_4 <= rst_1 ? 32'h0 : event_enabled ? u68_output_port[31:0] : event_cnt_4;
 	always @(*) begin
 		case (event_select_5)
-			5'd0: u68_output_port = 1'h1;
-			5'd1: u68_output_port = event_fetch_wait_on_bus;
-			5'd2: u68_output_port = event_decode_wait_on_rf;
-			5'd3: u68_output_port = event_mem_wait_on_bus;
-			5'd4: u68_output_port = event_branch_taken;
-			5'd5: u68_output_port = event_branch;
-			5'd6: u68_output_port = event_load;
-			5'd7: u68_output_port = event_store;
-			5'd8: u68_output_port = event_load | event_store;
-			5'd9: u68_output_port = event_execute;
-			5'd10: u68_output_port = event_bus_idle;
-			5'd11: u68_output_port = event_fetch;
-			5'd12: u68_output_port = event_fetch_drop;
-			5'd13: u68_output_port = event_inst_word;
-			default: u68_output_port = 5'hx;
+			5'd0: u72_output_port = 1'h1;
+			5'd1: u72_output_port = event_fetch_wait_on_bus;
+			5'd2: u72_output_port = event_decode_wait_on_rf;
+			5'd3: u72_output_port = event_mem_wait_on_bus;
+			5'd4: u72_output_port = event_branch_taken;
+			5'd5: u72_output_port = event_branch;
+			5'd6: u72_output_port = event_load;
+			5'd7: u72_output_port = event_store;
+			5'd8: u72_output_port = event_load | event_store;
+			5'd9: u72_output_port = event_execute;
+			5'd10: u72_output_port = event_bus_idle;
+			5'd11: u72_output_port = event_fetch;
+			5'd12: u72_output_port = event_fetch_drop;
+			5'd13: u72_output_port = event_inst_word;
+			default: u72_output_port = 5'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_cnt_5 <= rst ? 32'h0 : event_enabled ? u70_output_port[31:0] : event_cnt_5;
+	always_ff @(posedge clk) event_cnt_5 <= rst_1 ? 32'h0 : event_enabled ? u74_output_port[31:0] : event_cnt_5;
 	always @(*) begin
 		case (event_select_6)
-			5'd0: u74_output_port = 1'h1;
-			5'd1: u74_output_port = event_fetch_wait_on_bus;
-			5'd2: u74_output_port = event_decode_wait_on_rf;
-			5'd3: u74_output_port = event_mem_wait_on_bus;
-			5'd4: u74_output_port = event_branch_taken;
-			5'd5: u74_output_port = event_branch;
-			5'd6: u74_output_port = event_load;
-			5'd7: u74_output_port = event_store;
-			5'd8: u74_output_port = event_load | event_store;
-			5'd9: u74_output_port = event_execute;
-			5'd10: u74_output_port = event_bus_idle;
-			5'd11: u74_output_port = event_fetch;
-			5'd12: u74_output_port = event_fetch_drop;
-			5'd13: u74_output_port = event_inst_word;
-			default: u74_output_port = 5'hx;
+			5'd0: u78_output_port = 1'h1;
+			5'd1: u78_output_port = event_fetch_wait_on_bus;
+			5'd2: u78_output_port = event_decode_wait_on_rf;
+			5'd3: u78_output_port = event_mem_wait_on_bus;
+			5'd4: u78_output_port = event_branch_taken;
+			5'd5: u78_output_port = event_branch;
+			5'd6: u78_output_port = event_load;
+			5'd7: u78_output_port = event_store;
+			5'd8: u78_output_port = event_load | event_store;
+			5'd9: u78_output_port = event_execute;
+			5'd10: u78_output_port = event_bus_idle;
+			5'd11: u78_output_port = event_fetch;
+			5'd12: u78_output_port = event_fetch_drop;
+			5'd13: u78_output_port = event_inst_word;
+			default: u78_output_port = 5'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_cnt_6 <= rst ? 32'h0 : event_enabled ? u76_output_port[31:0] : event_cnt_6;
+	always_ff @(posedge clk) event_cnt_6 <= rst_1 ? 32'h0 : event_enabled ? u80_output_port[31:0] : event_cnt_6;
 	always @(*) begin
 		case (event_select_7)
-			5'd0: u80_output_port = 1'h1;
-			5'd1: u80_output_port = event_fetch_wait_on_bus;
-			5'd2: u80_output_port = event_decode_wait_on_rf;
-			5'd3: u80_output_port = event_mem_wait_on_bus;
-			5'd4: u80_output_port = event_branch_taken;
-			5'd5: u80_output_port = event_branch;
-			5'd6: u80_output_port = event_load;
-			5'd7: u80_output_port = event_store;
-			5'd8: u80_output_port = event_load | event_store;
-			5'd9: u80_output_port = event_execute;
-			5'd10: u80_output_port = event_bus_idle;
-			5'd11: u80_output_port = event_fetch;
-			5'd12: u80_output_port = event_fetch_drop;
-			5'd13: u80_output_port = event_inst_word;
-			default: u80_output_port = 5'hx;
+			5'd0: u84_output_port = 1'h1;
+			5'd1: u84_output_port = event_fetch_wait_on_bus;
+			5'd2: u84_output_port = event_decode_wait_on_rf;
+			5'd3: u84_output_port = event_mem_wait_on_bus;
+			5'd4: u84_output_port = event_branch_taken;
+			5'd5: u84_output_port = event_branch;
+			5'd6: u84_output_port = event_load;
+			5'd7: u84_output_port = event_store;
+			5'd8: u84_output_port = event_load | event_store;
+			5'd9: u84_output_port = event_execute;
+			5'd10: u84_output_port = event_bus_idle;
+			5'd11: u84_output_port = event_fetch;
+			5'd12: u84_output_port = event_fetch_drop;
+			5'd13: u84_output_port = event_inst_word;
+			default: u84_output_port = 5'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_cnt_7 <= rst ? 32'h0 : event_enabled ? u82_output_port[31:0] : event_cnt_7;
+	always_ff @(posedge clk) event_cnt_7 <= rst_1 ? 32'h0 : event_enabled ? u86_output_port[31:0] : event_cnt_7;
 	always @(*) begin
 		case (csr_if_paddr[4:0])
-			5'd0: u85_output_port = event_enabled;
-			5'd1: u85_output_port = 1'h0;
-			5'd2: u85_output_port = event_select_0;
-			5'd3: u85_output_port = event_cnt_0;
-			5'd4: u85_output_port = event_select_1;
-			5'd5: u85_output_port = event_cnt_1;
-			5'd6: u85_output_port = event_select_2;
-			5'd7: u85_output_port = event_cnt_2;
-			5'd8: u85_output_port = event_select_3;
-			5'd9: u85_output_port = event_cnt_3;
-			5'd10: u85_output_port = event_select_4;
-			5'd11: u85_output_port = event_cnt_4;
-			5'd12: u85_output_port = event_select_5;
-			5'd13: u85_output_port = event_cnt_5;
-			5'd14: u85_output_port = event_select_6;
-			5'd15: u85_output_port = event_cnt_6;
-			5'd16: u85_output_port = event_select_7;
-			5'd17: u85_output_port = event_cnt_7;
-			default: u85_output_port = 32'hx;
+			5'd0: u89_output_port = event_enabled;
+			5'd1: u89_output_port = 1'h0;
+			5'd2: u89_output_port = event_select_0;
+			5'd3: u89_output_port = event_cnt_0;
+			5'd4: u89_output_port = event_select_1;
+			5'd5: u89_output_port = event_cnt_1;
+			5'd6: u89_output_port = event_select_2;
+			5'd7: u89_output_port = event_cnt_2;
+			5'd8: u89_output_port = event_select_3;
+			5'd9: u89_output_port = event_cnt_3;
+			5'd10: u89_output_port = event_select_4;
+			5'd11: u89_output_port = event_cnt_4;
+			5'd12: u89_output_port = event_select_5;
+			5'd13: u89_output_port = event_cnt_5;
+			5'd14: u89_output_port = event_select_6;
+			5'd15: u89_output_port = event_cnt_6;
+			5'd16: u89_output_port = event_select_7;
+			5'd17: u89_output_port = event_cnt_7;
+			default: u89_output_port = 32'hx;
 		endcase
 	end
-	always_ff @(posedge clk) event_prdata <= rst ? 32'h0 : u85_output_port;
+	always_ff @(posedge clk) event_prdata <= rst_1 ? 32'h0 : u89_output_port;
 	assign event_write_strobe = csr_event_psel & timer_reg_if_pwrite & timer_reg_if_penable;
-	always_ff @(posedge clk) event_enabled <= rst ? 1'h0 : csr_if_paddr[4:0] == 1'h0 & event_write_strobe ? timer_reg_if_pwdata[0] : event_enabled;
-	always_ff @(posedge clk) event_select_0 <= rst ? 5'h0 : csr_if_paddr[4:0] == 2'h2 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_0;
-	always_ff @(posedge clk) event_select_1 <= rst ? 5'h0 : csr_if_paddr[4:0] == 3'h4 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_1;
-	always_ff @(posedge clk) event_select_2 <= rst ? 5'h0 : csr_if_paddr[4:0] == 3'h6 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_2;
-	always_ff @(posedge clk) event_select_3 <= rst ? 5'h0 : csr_if_paddr[4:0] == 4'h8 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_3;
-	always_ff @(posedge clk) event_select_4 <= rst ? 5'h0 : csr_if_paddr[4:0] == 4'ha & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_4;
-	always_ff @(posedge clk) event_select_5 <= rst ? 5'h0 : csr_if_paddr[4:0] == 4'hc & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_5;
-	always_ff @(posedge clk) event_select_6 <= rst ? 5'h0 : csr_if_paddr[4:0] == 4'he & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_6;
-	always_ff @(posedge clk) event_select_7 <= rst ? 5'h0 : csr_if_paddr[4:0] == 5'h10 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_7;
-	always_ff @(posedge clk) cpu_task_mode_csr_if_prdata <= rst ? 32'h0 : (cpu_task_mode_csr_if_paddr[0] == 1'h0 ? 32'h0 : 32'b0) | (cpu_task_mode_csr_if_paddr[0] == 1'h1 ? 32'h6 : 32'b0) ;
-	always_ff @(posedge clk) cpu_scheduler_mode_csr_if_prdata <= rst ? 32'h0 : 
+	always_ff @(posedge clk) event_enabled <= rst_1 ? 1'h0 : csr_if_paddr[4:0] == 1'h0 & event_write_strobe ? timer_reg_if_pwdata[0] : event_enabled;
+	always_ff @(posedge clk) event_select_0 <= rst_1 ? 5'h0 : csr_if_paddr[4:0] == 2'h2 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_0;
+	always_ff @(posedge clk) event_select_1 <= rst_1 ? 5'h0 : csr_if_paddr[4:0] == 3'h4 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_1;
+	always_ff @(posedge clk) event_select_2 <= rst_1 ? 5'h0 : csr_if_paddr[4:0] == 3'h6 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_2;
+	always_ff @(posedge clk) event_select_3 <= rst_1 ? 5'h0 : csr_if_paddr[4:0] == 4'h8 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_3;
+	always_ff @(posedge clk) event_select_4 <= rst_1 ? 5'h0 : csr_if_paddr[4:0] == 4'ha & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_4;
+	always_ff @(posedge clk) event_select_5 <= rst_1 ? 5'h0 : csr_if_paddr[4:0] == 4'hc & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_5;
+	always_ff @(posedge clk) event_select_6 <= rst_1 ? 5'h0 : csr_if_paddr[4:0] == 4'he & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_6;
+	always_ff @(posedge clk) event_select_7 <= rst_1 ? 5'h0 : csr_if_paddr[4:0] == 5'h10 & event_write_strobe ? timer_reg_if_pwdata[4:0] : event_select_7;
+	always_ff @(posedge clk) cpu_task_mode_csr_if_prdata <= rst_1 ? 32'h0 : (cpu_task_mode_csr_if_paddr[0] == 1'h0 ? 32'h0 : 32'b0) | (cpu_task_mode_csr_if_paddr[0] == 1'h1 ? 32'h6 : 32'b0) ;
+	always_ff @(posedge clk) cpu_scheduler_mode_csr_if_prdata <= rst_1 ? 32'h0 : 
 		(cpu_scheduler_mode_csr_if_paddr[7:0] == 1'h0 ? ecause : 32'b0) | 
 		(cpu_scheduler_mode_csr_if_paddr[7:0] == 1'h1 ? eaddr : 32'b0) | 
 		(cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h80 ? ({pmem_base, 10'h0}) : 32'b0) | 
@@ -1144,16 +1154,16 @@ module BrewV1Top (
 		(cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h82 ? ({dmem_base, 10'h0}) : 32'b0) | 
 		(cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h83 ? ({dmem_limit, 10'h0}) : 32'b0) ;
 	assign ecause_clear_pulse = csr_cpu_scheduler_mode_psel & timer_reg_if_penable &  ~ timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 1'h0;
-	always_ff @(posedge clk) pmem_base <= rst ? 18'h0 : csr_cpu_scheduler_mode_psel & timer_reg_if_penable & timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h80 ? timer_reg_if_pwdata[27:10] : pmem_base;
-	always_ff @(posedge clk) pmem_limit <= rst ? 18'h0 : csr_cpu_scheduler_mode_psel & timer_reg_if_penable & timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h81 ? timer_reg_if_pwdata[27:10] : pmem_limit;
-	always_ff @(posedge clk) dmem_base <= rst ? 18'h0 : csr_cpu_scheduler_mode_psel & timer_reg_if_penable & timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h82 ? timer_reg_if_pwdata[27:10] : dmem_base;
-	always_ff @(posedge clk) dmem_limit <= rst ? 18'h0 : csr_cpu_scheduler_mode_psel & timer_reg_if_penable & timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h83 ? timer_reg_if_pwdata[27:10] : dmem_limit;
+	always_ff @(posedge clk) pmem_base <= rst_1 ? 18'h0 : csr_cpu_scheduler_mode_psel & timer_reg_if_penable & timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h80 ? timer_reg_if_pwdata[27:10] : pmem_base;
+	always_ff @(posedge clk) pmem_limit <= rst_1 ? 18'h0 : csr_cpu_scheduler_mode_psel & timer_reg_if_penable & timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h81 ? timer_reg_if_pwdata[27:10] : pmem_limit;
+	always_ff @(posedge clk) dmem_base <= rst_1 ? 18'h0 : csr_cpu_scheduler_mode_psel & timer_reg_if_penable & timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h82 ? timer_reg_if_pwdata[27:10] : dmem_base;
+	always_ff @(posedge clk) dmem_limit <= rst_1 ? 18'h0 : csr_cpu_scheduler_mode_psel & timer_reg_if_penable & timer_reg_if_pwrite & cpu_scheduler_mode_csr_if_pready & cpu_scheduler_mode_csr_if_paddr[7:0] == 8'h83 ? timer_reg_if_pwdata[27:10] : dmem_limit;
 	assign cpu_task_mode_csr_if_pready = 1'h1;
 	assign cpu_scheduler_mode_csr_if_pready = 1'h1;
 
 	BusIf bus_if (
 		.clk(clk),
-		.rst(rst),
+		.rst(rst_1),
 		.fetch_request_addr(fetch_to_bus_addr),
 		.fetch_request_byte_en(fetch_to_bus_byte_en),
 		.fetch_request_data(fetch_to_bus_data),
@@ -1213,7 +1223,7 @@ module BrewV1Top (
 
 	CpuDma dma (
 		.clk(clk),
-		.rst(rst),
+		.rst(rst_1),
 		.bus_req_if_addr(dma_to_bus_addr),
 		.bus_req_if_byte_en(dma_to_bus_byte_en),
 		.bus_req_if_is_master(dma_to_bus_is_master),
@@ -1239,7 +1249,7 @@ module BrewV1Top (
 
 	ApbSimpleTimer timer (
 		.clk(clk),
-		.rst(rst),
+		.rst(rst_1),
 		.bus_if_penable(timer_reg_if_penable),
 		.bus_if_pready(timer_reg_if_pready),
 		.bus_if_psel(csr_timer_psel),
@@ -1254,7 +1264,7 @@ module BrewV1Top (
 
 	Pipeline pipeline (
 		.clk(clk),
-		.rst(rst),
+		.rst(rst_1),
 		.fetch_to_bus_addr(fetch_to_bus_addr),
 		.fetch_to_bus_byte_en(fetch_to_bus_byte_en),
 		.fetch_to_bus_data(fetch_to_bus_data),
@@ -1290,7 +1300,7 @@ module BrewV1Top (
 		.pmem_limit(pmem_limit),
 		.dmem_base(dmem_base),
 		.dmem_limit(dmem_limit),
-		.interrupt(u2_output_port),
+		.interrupt(u6_output_port),
 		.event_fetch_wait_on_bus(event_fetch_wait_on_bus),
 		.event_decode_wait_on_rf(event_decode_wait_on_rf),
 		.event_mem_wait_on_bus(event_mem_wait_on_bus),
@@ -1304,20 +1314,22 @@ module BrewV1Top (
 		.event_inst_word(event_inst_word)
 	);
 
-	assign u2_output_port =  ~ n_int |  ~ timer_n_int;
+	assign u6_output_port =  ~ n_int |  ~ timer_n_int;
 	assign cpu_task_mode_csr_if_psel = csr_cpu_task_mode_psel;
 	assign cpu_scheduler_mode_csr_if_psel = csr_cpu_scheduler_mode_psel;
 	assign bus_if_reg_if_psel = csr_bus_if_psel;
 	assign dma_reg_if_psel = csr_dma_psel;
 	assign timer_reg_if_psel = csr_timer_psel;
-	assign u40_output_port = event_cnt_0 + u38_output_port + 33'b0;
-	assign u46_output_port = event_cnt_1 + u44_output_port + 33'b0;
-	assign u52_output_port = event_cnt_2 + u50_output_port + 33'b0;
-	assign u58_output_port = event_cnt_3 + u56_output_port + 33'b0;
-	assign u64_output_port = event_cnt_4 + u62_output_port + 33'b0;
-	assign u70_output_port = event_cnt_5 + u68_output_port + 33'b0;
-	assign u76_output_port = event_cnt_6 + u74_output_port + 33'b0;
-	assign u82_output_port = event_cnt_7 + u80_output_port + 33'b0;
+	assign u44_output_port = event_cnt_0 + u42_output_port + 33'b0;
+	assign u50_output_port = event_cnt_1 + u48_output_port + 33'b0;
+	assign u56_output_port = event_cnt_2 + u54_output_port + 33'b0;
+	assign u62_output_port = event_cnt_3 + u60_output_port + 33'b0;
+	assign u68_output_port = event_cnt_4 + u66_output_port + 33'b0;
+	assign u74_output_port = event_cnt_5 + u72_output_port + 33'b0;
+	assign u80_output_port = event_cnt_6 + u78_output_port + 33'b0;
+	assign u86_output_port = event_cnt_7 + u84_output_port + 33'b0;
+	assign u234_output_port = 1'h0;
+	assign u235_output_port = 1'h0;
 	assign cpu_task_mode_csr_if_penable = timer_reg_if_penable;
 	assign cpu_scheduler_mode_csr_if_penable = timer_reg_if_penable;
 	assign csr_if_penable = timer_reg_if_penable;

@@ -78,6 +78,13 @@ class BrewV1Top(GenericModule):
         self.csr_eaddr_reg      = self.csr_cpu_scheduler_mode_page + self.csr_eaddr_ofs
 
     def body(self):
+        # Reset synchronizer: n_rst may change at any time (button, power-on circuit), but every register resets
+        # synchronously, so the reset must meet setup and hold like any data input, and all registers must see it in
+        # the same cycle. Two flip-flops (no reset of their own) delay assertion and release by two cycles. The local
+        # name rst is what the registers and submodules below bind their reset ports to (Silicon looks up the
+        # enclosing body's locals before its ports).
+        rst = Wire(logic)
+        rst <<= Reg(Reg(self.rst, reset_port=0), reset_port=0)
         bus_if = BusIf(nram_base=self.nram_base)
         pipeline = Pipeline(has_multiply=self.has_multiply, has_shift=self.has_shift, page_bits=self.page_bits, icache_lines=self.icache_lines, icache_line_words=self.icache_line_words, icache_cwf=self.icache_cwf, icache_abandon=self.icache_abandon)
         dma = CpuDma()

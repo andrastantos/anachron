@@ -129,7 +129,10 @@ a DRAM chip has no reset).
 
 `csr_ecause`, `csr_eaddr`, the four protection registers, `bus_if_cfg_reg`, `csr_mach_arch`, `csr_capability`.
 An extension port (address, strobes, data, "claimed") for the timer, DMA and event counters later. `n_int` is
-synchronized with two flip-flops.
+synchronized with two flip-flops, and so is the reset: every register resets synchronously, so `rst` must meet
+setup and hold like data and reach all registers in the same cycle; the two flip-flops (without reset) delay its
+assertion and release by two cycles, and everything else resets from their output (`trace_rst` for test benches).
+Espresso's `BrewV1Top` has the same synchronizer.
 
 ## Clock-gated registers
 

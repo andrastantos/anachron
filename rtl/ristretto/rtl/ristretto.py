@@ -47,6 +47,13 @@ class BrewV1Top(GenericModule):
         # library cells)
 
     def body(self):
+        # Reset synchronizer: n_rst may change at any time (button, power-on circuit), but every register resets
+        # synchronously, so the reset must meet setup and hold like any data input, and all registers must see it in
+        # the same cycle. Two flip-flops (no reset of their own) delay assertion and release by two cycles. The local
+        # name rst is what the registers and submodules below bind their reset ports to (Silicon looks up the
+        # enclosing body's locals before its ports).
+        rst = Wire(logic)
+        rst <<= Reg(Reg(self.rst, reset_port=0), reset_port=0)
         bus = BusIf(nram_base=self.nram_base)
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
@@ -87,6 +94,8 @@ class BrewV1Top(GenericModule):
         ex.int_req <<= int_sync
 
         self.trace_retire = Wire(logic)
+        self.trace_rst = Wire(logic)             # the synchronized reset
+        self.trace_rst <<= rst
         self.trace_pc = Wire(Addr)
         self.trace_exc = Wire(logic)
         self.trace_wr = Wire(logic)

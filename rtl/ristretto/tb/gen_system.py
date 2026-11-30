@@ -42,7 +42,7 @@ trace = """
 `ifdef RISTRETTO_TRACE
     integer trace_fd;
     initial trace_fd = $fopen("trace.txt", "w");
-    always @(posedge clk) if (dut.brew.trace_retire && !dut.brew.rst)     // not during reset: the registers still hold random start values
+    always @(posedge clk) if (dut.brew.trace_retire && !dut.brew.trace_rst)     // not during reset (the core's synchronized reset): the registers still hold random start values
         $fdisplay(trace_fd, "%08x %0d %0d %0d %08x", dut.brew.trace_pc, dut.brew.trace_exc, dut.brew.trace_wr,
                   dut.brew.trace_wr_addr, dut.brew.trace_wr_data);
 `endif
