@@ -4,9 +4,11 @@ the CSR addressing (TASK-mode accesses are offset by 0x8000)."""
 try:
     from .rt_types import *
     from .decode import zext
+    from .cells import ClockEnable
 except ImportError:
     from rt_types import *
     from decode import zext
+    from cells import ClockEnable
 
 # exception causes
 EXC_HWI = 0x10
@@ -50,9 +52,10 @@ class CsrUnit(GenericModule):
     bus_cfg_rdata = Input(Data)
     ext = Output(CsrPortIf)
 
-    def construct(self, has_multiply: bool = True, has_shift: bool = True):
+    def construct(self, has_multiply: bool = True, has_shift: bool = True, clock_gating: bool = True):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
+        self.clock_gating = clock_gating
 
     def body(self):
         ecause = Wire(Unsigned(7))
@@ -78,20 +81,22 @@ class CsrUnit(GenericModule):
             self.ext.claimed, self.ext.rdata,
             default_port=0)
 
+        # The registers load in the cycles their enable is 1 and hold otherwise (cells.ClockEnable: clock-gated, no
+        # hold multiplexer, with clock_gating; clock enables without).
         csr_wr = self.csr_wr
-        def csr_reg(addr, cur):
-            return Reg(Select(csr_wr & (csr_addr == addr), cur, self.wdata[27:10]))
-        pmem_base <<= csr_reg(CSR_PMEM_BASE, pmem_base)
-        pmem_limit <<= csr_reg(CSR_PMEM_LIMIT, pmem_limit)
-        dmem_base <<= csr_reg(CSR_DMEM_BASE, dmem_base)
-        dmem_limit <<= csr_reg(CSR_DMEM_LIMIT, dmem_limit)
+        gating = self.clock_gating
+        def csr_reg(addr):
+            return ClockEnable(self.clk, self.rst, csr_wr & (csr_addr == addr), gating).reg(self.wdata[27:10])
+        pmem_base <<= csr_reg(CSR_PMEM_BASE)
+        pmem_limit <<= csr_reg(CSR_PMEM_LIMIT)
+        dmem_base <<= csr_reg(CSR_DMEM_BASE)
+        dmem_limit <<= csr_reg(CSR_DMEM_LIMIT)
         self.bus_cfg_write <<= csr_wr & (csr_addr == CSR_BUS_IF_CFG)
-        ecause <<= Reg(SelectFirst(
-            self.exc, self.exc_cause,
-            ~self.task_mode & self.int_req, EXC_HWI,
-            self.csr_rd & (csr_addr == CSR_ECAUSE), 0,
-            default_port=ecause))
-        eaddr <<= Reg(Select(self.exc, eaddr, self.exc_addr))
+        hwi_pending = ~self.task_mode & self.int_req
+        ecause_clear = self.csr_rd & (csr_addr == CSR_ECAUSE)
+        ecause <<= ClockEnable(self.clk, self.rst, self.exc | hwi_pending | ecause_clear, gating, drive=1).reg(
+            SelectFirst(self.exc, self.exc_cause, hwi_pending, EXC_HWI, default_port=0))
+        eaddr <<= ClockEnable(self.clk, self.rst, self.exc, gating).reg(self.exc_addr)
 
         self.ext.addr <<= csr_addr
         self.ext.read <<= self.csr_rd

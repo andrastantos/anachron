@@ -12,7 +12,7 @@ counters yet (extension ports are in place).
 | `doc/spec.md` | what Ristretto implements, with the ISS as the primary source |
 | `doc/design.md` | the microarchitecture |
 | `doc/iss_followups.md` | places where the ISS (or the toolchain) should say more |
-| `rtl/` | Silicon sources: `ristretto.py` (top, `python3 ristretto.py OUT.sv` generates SystemVerilog), `execute.py` (the execute stage's control and write-back) with its units `decode.py`, `alu.py` (operands, logic, `Adder`, `Shifter`), `branch.py`, `pc_unit.py`, `mem_unit.py` (also the multiplier's registers), `csr_unit.py`, `regfile.py`; `fetch.py`, `bus_if.py`, `cells.py` (explicit library cells), `rt_types.py` |
+| `rtl/` | Silicon sources: `ristretto.py` (top, `python3 ristretto.py OUT.sv` generates SystemVerilog for the 1.5 µm library, `python3 ristretto.py OUT.sv 8 4 0 0 0` for FPGAs: no latches, clock gates or library cells), `execute.py` (the execute stage's control and write-back) with its units `decode.py`, `alu.py` (operands, logic, `Adder`, `Shifter`), `branch.py`, `pc_unit.py`, `mem_unit.py` (also the multiplier's registers), `csr_unit.py`, `regfile.py`; `fetch.py`, `bus_if.py`, `cells.py` (explicit library cells), `rt_types.py` |
 | `tb/` | test bench: `gen_system.py` (the Anachron FPGA system from `../espresso`'s system sources), `build_sim.sh` (Verilator), `elf2mef.py` (memory images), `run.py` (runs programs against the ISS, `--lockstep` compares every instruction) |
 | `tests/` | `hello.s`, `system.s` (TASK mode, exceptions, protection), `gen_random.py` (random programs), `build_opt.sh` + `system.ld` (the C kernels of `brew/benchmarks/opt`) |
 | `scripts/` | `run_tests.sh` (everything), `synth15.sh` (area and timing on the 1.5 µm library) |
@@ -20,7 +20,7 @@ counters yet (extension ports are in place).
 
 ## Using it
 
-    scripts/run_tests.sh            # generate, build the test bench, run all tests (~10 min)
+    scripts/run_tests.sh            # generate, build the test benches, run all tests on both configurations (~20 min)
     scripts/synth15.sh              # area and timing at 1.5 um (~30 s)
     tb/build_sim.sh ../espresso/anacron_fpga/brew.sv build/obj-espresso    # the same system with Espresso
     python3 tb/run.py --sim build/obj-espresso/simv PROG.elf

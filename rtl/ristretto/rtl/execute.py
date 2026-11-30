@@ -76,10 +76,12 @@ class Execute(GenericModule):
     retire_wr_addr = Output(RegAddr)
     retire_wr_data = Output(Data)
 
-    def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True):
+    def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True,
+                  clock_gating: bool = True):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
         self.rf_latches = rf_latches
+        self.clock_gating = clock_gating
 
     def body(self):
         fd, fc, fb, fa = fields(self.w0)
@@ -119,7 +121,7 @@ class Execute(GenericModule):
         rb = rf.rb_data
 
         # ---- units
-        mem = MemUnit()
+        mem = MemUnit(clock_gating=self.clock_gating)
         alu = Alu(has_shift=self.has_shift)
         alu.w0 <<= self.w0
         alu.dec <<= d
@@ -143,7 +145,7 @@ class Execute(GenericModule):
         pcu = PcUnit()
         pc = pcu.pc
         task_mode = pcu.task_mode
-        csr = CsrUnit(has_multiply=self.has_multiply, has_shift=self.has_shift)
+        csr = CsrUnit(has_multiply=self.has_multiply, has_shift=self.has_shift, clock_gating=self.clock_gating)
 
         # ---- what the instruction at the head does this cycle
         start = in_exec & (self.count != 0)

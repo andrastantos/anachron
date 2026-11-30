@@ -52,8 +52,8 @@ In both the register file and the queue, the last gate of every latch enable is 
 input (`rtl/cells.py`, `LatchEnable`: `nr2v1x4` for the register file's 32-latch enables, `nr2v1x2` for the queue's),
 instantiated explicitly rather than left to ABC: while the clock is high it holds the enable closed whatever the
 decode does. Silicon writes a module's `generate()` result as its whole definition and instantiates it under its
-prefixed class name, so the module is a wrapper of that name: under `SYNTHESIS` (predefined by yosys-slang; the flow
-reads the library with `read_liberty -lib`, so the cell is a black box) it instantiates the cell, otherwise (iverilog,
+prefixed class name, so the module is a wrapper of that name: under `PDK15` (defined by the 1.5 µm flow, which
+also reads the library with `read_liberty -lib`, so the cell is a black box; not `SYNTHESIS`, which FPGA tools define too) it instantiates the cell, otherwise (iverilog,
 Verilator) it is the NOR's behaviour. OpenSTA then checks each enable as a clock-gating check (setup before the clock
 falls: 32.5 ns slack at the slow corner, large wire load).
 
@@ -106,6 +106,25 @@ save some of its area; not done yet.
 An extension port (address, strobes, data, "claimed") for the timer, DMA and event counters later. `n_int` is
 synchronized with two flip-flops.
 
+## Clock-gated registers
+
+Registers that load in some cycles and hold their value otherwise need a hold multiplexer in front of every
+flip-flop (about 2,600-2,950 µm² a bit on the 1.5 µm library). In CsrUnit (the protection registers, `ecause`,
+`eaddr`) and MemUnit (`maddr`, `mdata`, the registers loaded when a memory instruction starts, `ll_addr`) they are
+clocked through a clock gate instead (`clock_gating=True`, the default): `cells.ClockGate`, an inverter, a `lant1`
+latch open while the clock is low and an `an2` (`gclk = clk & en_l`), so the enable only has to settle by the rising
+edge and the gated clock can't glitch. `cells.ClockEnable` stands for one enable shared by registers:
+`ce = ClockEnable(clk, rst, en, gating)`, then `q <<= ce.reg(d)` per register; the gate is made once, at the first
+`reg()`, and sharing is explicit (two objects make two gates). The gate's enable includes the reset, since Silicon's
+registers reset synchronously. With `clock_gating=False`, `reg()` is an ordinary register with a clock enable.
+246 bits behind 10 gates: about 0.73 mm² of multiplexers saved, the gates cost 0.07 mm² (core 23.33 → 22.33 mm²
+typical, 23.81 → 23.02 slow). The gated flip-flops see the clock ~2.2 ns late, which tightens hold on paths into them
+from ungated flip-flops (worst +1.4 ns typical).
+
 ## Parameters
 
-`nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch).
+`nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
+`queue_latches`, `clock_gating` (the 1.5 µm structures: latch register file, latch fetch queue, clock-gated
+registers; all default on). FPGA builds turn all three off (`ristretto.py OUT.sv 8 4 0 0 0`): plain flip-flops on
+one clock, no library cells. `scripts/run_tests.sh` tests both configurations and checks that they run every program
+in the same number of cycles.

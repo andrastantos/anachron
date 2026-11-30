@@ -7,12 +7,14 @@ registers (accumulator and multiplier) and its step counter is here too.
 try:
     from .rt_types import *
     from .decode import DecodeIf, sext, zext, fields
+    from .cells import ClockEnable
 except ImportError:
     from rt_types import *
     from decode import DecodeIf, sext, zext, fields
+    from cells import ClockEnable
 
 
-class MemUnit(Module):
+class MemUnit(GenericModule):
     clk = ClkPort()
     rst = RstPort()
 
@@ -49,6 +51,9 @@ class MemUnit(Module):
     ind_kind = Output(Unsigned(2))       # fd[1:0]: 2 $pc <- mem32, 3 $tpc <- mem32, 0 call mem32
     rd_r = Output(RegAddr)
     pc_next_r = Output(Addr)
+
+    def construct(self, clock_gating: bool = True):
+        self.clock_gating = clock_gating
 
     def body(self):
         d = self.dec
@@ -96,25 +101,30 @@ class MemUnit(Module):
         mul_cnt = Wire(Unsigned(5))
         self.mul_done <<= in_mul & (mul_cnt == 31)
 
-        maddr <<= Reg(SelectFirst(to_mem, self.sum, to_mul, 0, in_mul, self.sum, default_port=maddr))
-        mdata <<= Reg(SelectFirst(
-            to_mem, self.rb,
-            to_mul, self.op_y,
-            in_mul, concat(mdata[30:0], "1'b0"),
-            in_mem & self.bus_rsp.valid, concat(mdata[31:16], rsp),
-            default_port=mdata))
+        # Registers that hold their value unless loaded (cells.ClockEnable: clock-gated, no hold multiplexers, with
+        # clock_gating; clock enables without).
+        clk, rst, gating = self.clk, self.rst, self.clock_gating
+        maddr <<= ClockEnable(clk, rst, to_mem | to_mul | in_mul, gating).reg(
+            SelectFirst(to_mem, self.sum, to_mul, 0, default_port=self.sum))
+        mdata <<= ClockEnable(clk, rst, to_mem | to_mul | in_mul | (in_mem & self.bus_rsp.valid), gating).reg(
+            SelectFirst(
+                to_mem, self.rb,
+                to_mul, self.op_y,
+                in_mul, concat(mdata[30:0], "1'b0"),
+                default_port=concat(mdata[31:16], rsp)))                 # in_mem & bus_rsp.valid
         mul_cnt <<= Reg(Select(in_mul, 0, (mul_cnt + 1)[4:0]))
         mbeat <<= Reg(Select(to_mem, Select(in_mem, 0, (mbeat + accept)[1:0]), 0))
         mrsp <<= Reg(Select(to_mem, Select(in_mem & self.bus_rsp.valid, mrsp, 1), 0))
-        size_r <<= Reg(d.msize, clock_en=to_mem)
-        sign_r <<= Reg(d.ld_signed, clock_en=to_mem)
-        is_store_r <<= Reg(d.is_store, clock_en=to_mem)
-        is_sc_r <<= Reg(d.is_sc, clock_en=to_mem)
-        is_ll_r <<= Reg(d.is_ll, clock_en=to_mem)
-        self.is_ind_r <<= Reg(d.is_ind, clock_en=to_mem)
-        self.ind_kind <<= Reg(fd[1:0], clock_en=to_mem)
-        self.rd_r <<= Reg(fd, clock_en=to_mem | to_mul)
-        self.pc_next_r <<= Reg(self.pc_next, clock_en=to_mem)
+        start = ClockEnable(clk, rst, to_mem, gating)                # a memory instruction starts: one shared gate
+        size_r <<= start.reg(d.msize)
+        sign_r <<= start.reg(d.ld_signed)
+        is_store_r <<= start.reg(d.is_store)
+        is_sc_r <<= start.reg(d.is_sc)
+        is_ll_r <<= start.reg(d.is_ll)
+        self.is_ind_r <<= start.reg(d.is_ind)
+        self.ind_kind <<= start.reg(fd[1:0])
+        self.pc_next_r <<= start.reg(self.pc_next)
+        self.rd_r <<= Reg(fd, clock_en=to_mem | to_mul)              # 4 bits: a gate would cost more than the muxes
 
         # load lock (memll / memsc)
         ll_valid <<= Reg(SelectFirst(
@@ -122,7 +132,7 @@ class MemUnit(Module):
             in_mem & is_ll_r & load_done, 1,
             in_mem & is_sc_r & (store_done | sc_fail), 0,
             default_port=ll_valid))
-        ll_addr <<= Reg(Select(in_mem & is_ll_r & load_done, ll_addr, maddr[31:2]))
+        ll_addr <<= ClockEnable(clk, rst, in_mem & is_ll_r & load_done, gating).reg(maddr[31:2])
 
         self.maddr <<= maddr
         self.mdata <<= mdata
