@@ -6,8 +6,9 @@ flip-flop, and it needs no enable multiplexer). The execute stage computes the w
 register reads, so a latch can't be written in that cycle (it would be transparent while read). Instead the write
 port is registered at the clock edge (wr_en_r, wr_addr_r, wr_data_r: 37 flip-flops) and the selected latch is
 transparent while the clock is low in the next cycle: its input then comes from flip-flops only, and its enable is
-decoded from flip-flops and gated with the inverted clock (it falls with the rising edge, before the decode changes,
-so it doesn't glitch). The latches' data is a falling-edge copy of wr_data_r (wr_data_n: 32 more flip-flops), stable
+decoded from flip-flops and gated with the clock by an explicitly instantiated library NOR2 (cells.LatchEnable: it
+falls with the rising edge, before the decode changes, and the clock holds it closed while high, so it doesn't
+glitch). The latches' data is a falling-edge copy of wr_data_r (wr_data_n: 32 more flip-flops), stable
 from the latch opening until half a cycle after it closes: the closing is late (it comes through the gating gate and
 the enable's buffer tree), so data taken straight from the rising-edge register would violate hold. A read of the
 register being written in that cycle gets wr_data_r (bypass), so the write is invisible to the execute stage: the
@@ -17,8 +18,10 @@ latches=False: 15 x 32 flip-flops with an enable each.
 """
 try:
     from .rt_types import *
+    from .cells import latch_enable
 except ImportError:
     from rt_types import *
+    from cells import latch_enable
 
 
 class RegFile(GenericModule):
@@ -57,9 +60,11 @@ class RegFile(GenericModule):
         # it through the gating gate and a buffer tree): a hold violation.
         wr_data_n = Wire(Data)
         wr_data_n <<= NegReg(wr_data_r)
-        low_phase = ~self.clk
+        # The enable's last gate is an explicit library NOR2 with the clock on one input (cells.LatchEnable): it
+        # holds the enable closed while the clock is high, whatever the decode does. Each drives 32 latches.
         for i in range(15):
-            regs[i] <<= HighLatch(wr_data_n, low_phase & wr_en_r & (wr_addr_r == i), reset_port=0)   # no reset: registers are undefined after reset
+            en = latch_enable(self.clk, wr_en_r & (wr_addr_r == i), drive=4)
+            regs[i] <<= HighLatch(wr_data_n, en, reset_port=0)   # no reset: registers are undefined after reset
         def read(addr):
             return Select(wr_en_r & (wr_addr_r == addr), Select(addr, *regs, 0), wr_data_r)
         self.ra_data <<= read(self.ra_addr)

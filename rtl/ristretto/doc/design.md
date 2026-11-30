@@ -38,6 +38,15 @@ typical corner), so Ristretto spends logic depth instead of registers.
   closed: no write register and no bypass. The data is a falling-edge copy of the response and the AV flag (17
   flip-flops), for the same hold reason as in the register file. Fetch block 3.79 → 2.76 mm².
 
+In both the register file and the queue, the last gate of every latch enable is a library NOR2 with the clock on one
+input (`rtl/cells.py`, `LatchEnable`: `nr2v1x4` for the register file's 32-latch enables, `nr2v1x2` for the queue's),
+instantiated explicitly rather than left to ABC: while the clock is high it holds the enable closed whatever the
+decode does. Silicon writes a module's `generate()` result as its whole definition and instantiates it under its
+prefixed class name, so the module is a wrapper of that name: under `SYNTHESIS` (predefined by yosys-slang; the flow
+reads the library with `read_liberty -lib`, so the cell is a black box) it instantiates the cell, otherwise (iverilog,
+Verilator) it is the NOR's behaviour. OpenSTA then checks each enable as a clock-gating check (setup before the clock
+falls: 32.5 ns slack at the slow corner, large wire load).
+
 Every synthesis checks the latches (`pdk_15/scripts/synth15.sh`): hold with propagated clocks (`sta-hold-*.log`) and
 the structure of every latch enable (`latch-enables.txt`, `pdk_15/scripts/check_latch_enables.py`: traced back gate
 by gate, the enable must be held closed by the clock while it is high, each gate having an input pinned by the clock
@@ -55,7 +64,7 @@ at its controlling value).
 ports, one write port (`rf_latches=True`, the default; `False` gives flip-flops). The execute stage computes the
 write data in the same cycle from register reads, so a latch can't be written in that cycle: the write port is
 registered (37 flip-flops) and the selected latch is transparent while the clock is low in the next cycle, its
-enable decoded from flip-flops and gated with the inverted clock. Its data is a falling-edge copy of the write data
+enable decoded from flip-flops and gated with the clock by the NOR2 cell described under Fetch. Its data is a falling-edge copy of the write data
 (32 more flip-flops), stable from the latch opening until half a cycle after it closes: the latch closes late, after
 the clock has gone through the gating gate and the enable's buffer tree, so data taken from the rising-edge register
 would violate hold (it did, by 5-12 ns with propagated clocks). A read of the register being written in that cycle

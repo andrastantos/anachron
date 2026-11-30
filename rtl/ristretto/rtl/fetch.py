@@ -18,8 +18,10 @@ out of the queue's first three entries (no instruction register).
 """
 try:
     from .rt_types import *
+    from .cells import latch_enable
 except ImportError:
     from rt_types import *
+    from cells import latch_enable
 
 
 class Fetch(GenericModule):
@@ -132,9 +134,9 @@ class Fetch(GenericModule):
             av_n = Wire(logic)
             data_n <<= NegReg(self.bus_rsp.data)
             av_n <<= NegReg(av_push)
-            low_phase = ~self.clk
+            # The enable's last gate is an explicit library NOR2 with the clock on one input (cells.LatchEnable).
             for i in range(n):
-                we = low_phase & (rsp_keep | av_push) & (wr_ptr == i)
+                we = latch_enable(self.clk, (rsp_keep | av_push) & (wr_ptr == i), drive=2)
                 words[i] <<= HighLatch(data_n, we, reset_port=0)
                 avs[i] <<= HighLatch(av_n, we, reset_port=0)
         else:
