@@ -13,7 +13,7 @@ $R/tests/build_opt.sh $B/opt -O2
 # (all three off: plain flip-flops, no library cells), each with its own generated RTL and simulator.
 for V in asic fpga; do
   if [ $V = asic ]; then SV=ristretto.sv; OBJ=obj-ristretto; ARGS=""; SUF=""
-  else SV=ristretto-fpga.sv; OBJ=obj-ristretto-fpga; ARGS="8 4 0 0 0"; SUF="-fpga"; fi
+  else SV=ristretto-fpga.sv; OBJ=obj-ristretto-fpga; ARGS="8 4 0 0 0 0"; SUF="-fpga"; fi
   (cd $B && python3 $R/rtl/ristretto.py $SV $ARGS > gen$SUF.log 2>&1)
   $R/tb/build_sim.sh $B/$SV $B/$OBJ +define+RISTRETTO_TRACE
   SIM="--sim $B/$OBJ/simv"

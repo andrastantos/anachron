@@ -15,7 +15,7 @@ under its prefixed class name (name_prefix), so the definition is a wrapper with
 `PDK15 (defined by the 1.5 um flow, pdk_15/scripts/synth15.sh and hier15.sh, which also read the library with
 `read_liberty -lib`, so the cell is a black box that ABC leaves alone) the wrapper instantiates the cell; otherwise
 (iverilog, Verilator) it is the cell's behaviour. Not `SYNTHESIS: FPGA tools define that too. FPGA builds generate
-without these structures (rf_latches, queue_latches, clock_gating off), so they contain no wrappers at all.
+without these structures (rf_latches, queue_latches, clock_gating, load_latches off), so they contain no wrappers at all.
 """
 try:
     from .rt_types import *
@@ -97,22 +97,26 @@ class ClockGate(GenericModule):
 
 
 class ClockEnable:
-    """One load enable shared by registers: `ce = ClockEnable(clk, rst, en, gating)`, then `q <<= ce.reg(d)` for each
+    """One load enable shared by registers: `ce = ClockEnable(clk=clk, rst=rst, en=en, gating=gating)`, then `q <<= ce.reg(d)` for each
     register that loads `d` in the cycles `en` is 1 and holds its value otherwise.
 
     gating=True: one ClockGate for all of this object's registers (created at the first reg() call), clocked through
     it, with no hold multiplexer; the gate's enable includes the reset, as Silicon's registers reset synchronously.
     gating=False: ordinary registers with a clock enable (Reg(d, clock_en=en)), no gate (FPGA).
 
+    latch(d): a latch instead (latches=True), see there.
+
     Sharing is explicit: registers share a gate only through the same ClockEnable object; two objects make two gates
     even for the same enable logic (each gate shows as a ClockGate instance in the per-module area report)."""
-    def __init__(self, clk, rst, en, gating: bool = True, drive: int = 4):
+    def __init__(self, clk, rst, en, gating: bool = True, latches: bool = False, drive: int = 4):
         self.clk = clk
         self.rst = rst
         self.en = en
         self.gating = gating
+        self.latches = latches
         self.drive = drive
         self.gclk = None
+        self.latch_en = None
 
     def reg(self, d):
         if not self.gating:
@@ -123,3 +127,15 @@ class ClockEnable:
             g.en <<= self.en | self.rst
             self.gclk = g.gclk
         return Reg(d, clock_port=self.gclk)
+
+    def latch(self, d):
+        """Like reg(), but a latch where `latches` is set: open in the low phase of the cycles `en` is 1 (one
+        LatchEnable cell, the clock on one input, shared by this object's latches), closing at the rising edge.
+        Only for registers that no logic reads in the cycle they are written (the latch is transparent then), and
+        whose enable settles before the clock falls (half a cycle: the LatchEnable's clock-gating check). The enable
+        includes the reset, as for reg(); a latch has no reset value of its own. Without `latches`: reg()."""
+        if not self.latches:
+            return self.reg(d)
+        if self.latch_en is None:
+            self.latch_en = latch_enable(self.clk, self.en | self.rst, drive=self.drive)
+        return HighLatch(d, self.latch_en, reset_port=0)

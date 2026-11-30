@@ -3,6 +3,10 @@ Ristretto's memory unit (part of the execute stage): the address and data regist
 protection checks and translation, the bus beats of a load or store (32 bits = two 16-bit beats), load alignment and
 sign extension, and the load-lock register of memll/memsc. The iterative multiplier uses the same address and data
 registers (accumulator and multiplier) and its step counter is here too.
+
+The instruction stays at the head of the queue, and the PC unchanged, until it completes, so the access's size, kind
+and destination come from the live decode (and the return address of `call mem32` from pc_next) in every cycle of
+the access: no registers hold copies of them.
 """
 try:
     from .rt_types import *
@@ -27,7 +31,6 @@ class MemUnit(GenericModule):
     sum = Input(Data)                    # address (to_mem), next accumulator (multiply steps)
     rb = Input(Data)                     # store data
     op_y = Input(Data)                   # multiplier
-    pc_next = Input(Addr)                # return address of call mem32
     task_mode = Input(logic)
     dmem_base = Input(MemBase)
     dmem_limit = Input(MemBase)
@@ -47,13 +50,10 @@ class MemUnit(GenericModule):
     load_val = Output(Data)
     load_word = Output(Data)
     mul_done = Output(logic)
-    is_ind_r = Output(logic)
-    ind_kind = Output(Unsigned(2))       # fd[1:0]: 2 $pc <- mem32, 3 $tpc <- mem32, 0 call mem32
-    rd_r = Output(RegAddr)
-    pc_next_r = Output(Addr)
 
-    def construct(self, clock_gating: bool = True):
+    def construct(self, clock_gating: bool = True, load_latches: bool = True):
         self.clock_gating = clock_gating
+        self.load_latches = load_latches
 
     def body(self):
         d = self.dec
@@ -63,11 +63,12 @@ class MemUnit(GenericModule):
         mdata = Wire(Data)
         mbeat = Wire(Unsigned(2))     # request beats accepted
         mrsp = Wire(logic)            # responses received
-        size_r = Wire(Unsigned(2))    # 0: 8, 1: 16, 2: 32 bits
-        sign_r = Wire(logic)
-        is_store_r = Wire(logic)
-        is_sc_r = Wire(logic)
-        is_ll_r = Wire(logic)
+        # the access, from the instruction at the head of the queue
+        size_r = d.msize              # 0: 8, 1: 16, 2: 32 bits
+        sign_r = d.ld_signed
+        is_store_r = d.is_store
+        is_sc_r = d.is_sc
+        is_ll_r = d.is_ll
         ll_valid = Wire(logic)
         ll_addr = Wire(Unsigned(30))
 
@@ -104,9 +105,10 @@ class MemUnit(GenericModule):
         # Registers that hold their value unless loaded (cells.ClockEnable: clock-gated, no hold multiplexers, with
         # clock_gating; clock enables without).
         clk, rst, gating = self.clk, self.rst, self.clock_gating
-        maddr <<= ClockEnable(clk, rst, to_mem | to_mul | in_mul, gating).reg(
+        maddr <<= ClockEnable(clk=clk, rst=rst, en=to_mem | to_mul | in_mul, gating=gating).reg(
             SelectFirst(to_mem, self.sum, to_mul, 0, default_port=self.sum))
-        mdata <<= ClockEnable(clk, rst, to_mem | to_mul | in_mul | (in_mem & self.bus_rsp.valid), gating).reg(
+        mdata <<= ClockEnable(clk=clk, rst=rst, en=to_mem | to_mul | in_mul | (in_mem & self.bus_rsp.valid),
+                              gating=gating).reg(
             SelectFirst(
                 to_mem, self.rb,
                 to_mul, self.op_y,
@@ -115,16 +117,6 @@ class MemUnit(GenericModule):
         mul_cnt <<= Reg(Select(in_mul, 0, (mul_cnt + 1)[4:0]))
         mbeat <<= Reg(Select(to_mem, Select(in_mem, 0, (mbeat + accept)[1:0]), 0))
         mrsp <<= Reg(Select(to_mem, Select(in_mem & self.bus_rsp.valid, mrsp, 1), 0))
-        start = ClockEnable(clk, rst, to_mem, gating)                # a memory instruction starts: one shared gate
-        size_r <<= start.reg(d.msize)
-        sign_r <<= start.reg(d.ld_signed)
-        is_store_r <<= start.reg(d.is_store)
-        is_sc_r <<= start.reg(d.is_sc)
-        is_ll_r <<= start.reg(d.is_ll)
-        self.is_ind_r <<= start.reg(d.is_ind)
-        self.ind_kind <<= start.reg(fd[1:0])
-        self.pc_next_r <<= start.reg(self.pc_next)
-        self.rd_r <<= Reg(fd, clock_en=to_mem | to_mul)              # 4 bits: a gate would cost more than the muxes
 
         # load lock (memll / memsc)
         ll_valid <<= Reg(SelectFirst(
@@ -132,7 +124,10 @@ class MemUnit(GenericModule):
             in_mem & is_ll_r & load_done, 1,
             in_mem & is_sc_r & (store_done | sc_fail), 0,
             default_port=ll_valid))
-        ll_addr <<= ClockEnable(clk, rst, in_mem & is_ll_r & load_done, gating).reg(maddr[31:2])
+        # ll_addr is a latch (open in the low phase of the cycle memll completes; read by a later memsc): its enable
+        # settles early (~18 ns at the slow corner), as a latch enable must, unlike the other registers' enables
+        ll_addr <<= ClockEnable(clk=clk, rst=rst, en=in_mem & is_ll_r & load_done, gating=gating,
+                                latches=self.load_latches).latch(maddr[31:2])
 
         self.maddr <<= maddr
         self.mdata <<= mdata

@@ -77,11 +77,12 @@ class Execute(GenericModule):
     retire_wr_data = Output(Data)
 
     def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True,
-                  clock_gating: bool = True):
+                  clock_gating: bool = True, load_latches: bool = True):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
         self.rf_latches = rf_latches
         self.clock_gating = clock_gating
+        self.load_latches = load_latches
 
     def body(self):
         fd, fc, fb, fa = fields(self.w0)
@@ -121,7 +122,7 @@ class Execute(GenericModule):
         rb = rf.rb_data
 
         # ---- units
-        mem = MemUnit(clock_gating=self.clock_gating)
+        mem = MemUnit(clock_gating=self.clock_gating, load_latches=self.load_latches)
         alu = Alu(has_shift=self.has_shift)
         alu.w0 <<= self.w0
         alu.dec <<= d
@@ -196,7 +197,6 @@ class Execute(GenericModule):
         mem.sum <<= sum
         mem.rb <<= rb
         mem.op_y <<= alu.op_y
-        mem.pc_next <<= pcu.pc_next
         mem.task_mode <<= task_mode
         mem.dmem_base <<= csr.dmem_base
         mem.dmem_limit <<= csr.dmem_limit
@@ -211,19 +211,19 @@ class Execute(GenericModule):
         complete = done & ~exc
         self.pop <<= Select(complete, 0, d.words)
 
-        wr_ind = mem.load_done & mem.is_ind_r
+        wr_ind = mem.load_done & d.is_ind
         sc_end = mem.sc_end
         wr_en = Wire(logic)
         wr_addr = Wire(RegAddr)
         wr_data = Wire(Data)
         call_e = single & d.is_call_e
-        wr_en <<= ~exc & ((single & d.writes_reg) | (mem.load_done & ~mem.is_ind_r) | (wr_ind & (mem.ind_kind == 0)) |
+        wr_en <<= ~exc & ((single & d.writes_reg) | (mem.load_done & ~d.is_ind) | (wr_ind & (fd[1:0] == 0)) |
                           sc_end | mem.mul_done)
         wr_addr <<= SelectFirst(
             call_e, 14,
             single, fd,
             wr_ind, 14,
-            default_port=mem.rd_r)
+            default_port=fd)
         single_val = SelectFirst(
             d.is_ldi, d.e,
             d.is_tiny, alu.ones_a,
@@ -242,7 +242,7 @@ class Execute(GenericModule):
         wr_data <<= SelectFirst(
             single, single_val,
             mem.mul_done, sum,
-            wr_ind, mem.pc_next_r,
+            wr_ind, pcu.pc_next,
             sc_end, Select(mem.sc_fail, 0, 1),
             default_port=mem.load_val)
         rf.wr_en <<= wr_en
@@ -253,8 +253,8 @@ class Execute(GenericModule):
         s_jump = single & ((d.is_branch & taken) | d.is_pc_from_reg | (d.is_jmp_e & (fd != 3)) |
                            ((d.is_tpc_from_reg | (d.is_jmp_e & (fd == 3))) & task_mode))
         s_set_tpc = single & (d.is_tpc_from_reg | (d.is_jmp_e & (fd == 3)))
-        ind_jump = wr_ind & ((mem.ind_kind != 3) | task_mode)
-        ind_set_tpc = wr_ind & (mem.ind_kind == 3)
+        ind_jump = wr_ind & ((fd[1:0] != 3) | task_mode)   # fd: 2 $pc, 3 $tpc, 4 call
+        ind_set_tpc = wr_ind & (fd[1:0] == 3)
         pcu.w0 <<= self.w0
         pcu.w1 <<= self.w1
         pcu.words <<= d.words

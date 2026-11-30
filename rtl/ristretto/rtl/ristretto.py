@@ -6,7 +6,7 @@ BrewV1Top has Espresso's ports and parameters, so it drops into the same system 
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 
     python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
-        generate SystemVerilog (all three 0 for FPGA builds)
+        [load_latches 0/1]   generate SystemVerilog (the last four 0 for FPGA builds)
 """
 import sys
 try:
@@ -31,7 +31,7 @@ class BrewV1Top(GenericModule):
 
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
-                  clock_gating: bool = True):
+                  clock_gating: bool = True, load_latches: bool = True):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -42,13 +42,15 @@ class BrewV1Top(GenericModule):
         self.rf_latches = rf_latches        # register file in latches (regfile.py)
         self.queue_latches = queue_latches  # fetch queue in latches (fetch.py)
         self.clock_gating = clock_gating    # clock-gated load registers in the execute stage (cells.ClockEnable)
-        # FPGA builds: rf_latches, queue_latches and clock_gating all False (plain flip-flops, no library cells)
+        self.load_latches = load_latches    # load registers as latches where their timing allows (ClockEnable.latch)
+        # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False (plain flip-flops, no
+        # library cells)
 
     def body(self):
         bus = BusIf(nram_base=self.nram_base)
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
-                     clock_gating=self.clock_gating)
+                     clock_gating=self.clock_gating, load_latches=self.load_latches)
 
         self.dram <<= bus.dram
         bus.fetch_req <<= fetch.bus_req
@@ -120,4 +122,6 @@ if __name__ == "__main__":
         kw["queue_latches"] = args[4] != "0"
     if len(args) > 5:
         kw["clock_gating"] = args[5] != "0"
+    if len(args) > 6:
+        kw["load_latches"] = args[6] != "0"
     gen(args[0] if args else "ristretto.sv", **kw)

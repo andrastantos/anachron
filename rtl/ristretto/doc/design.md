@@ -86,7 +86,11 @@ opens. On the 1.5 µm library the file is 5.90 mm² against 9.43 with flip-flops
 
 One address register and one data register, shared with the multiplier. Alignment check on the logical address,
 TASK-mode limit check and base addition, then one or two bus beats (32-bit = two 16-bit beats in one burst).
-`memll`/`memsc`: one lock register (address and valid bit).
+`memll`/`memsc`: one lock register (address and valid bit). The access's size, kind and destination register come
+from the live decode in every cycle of the access, and the return address of `call mem32` from the PC unit's next-PC:
+the instruction stays at the head of the queue and the PC doesn't advance until it completes, so no registers copy
+them (that saved 45 flip-flops, ~0.3 mm²; it puts the decoder into the memory-fault → exception → redirect path,
+which still has 9.6 ns of slack at the slow corner).
 
 ## Bus interface
 
@@ -110,21 +114,33 @@ synchronized with two flip-flops.
 
 Registers that load in some cycles and hold their value otherwise need a hold multiplexer in front of every
 flip-flop (about 2,600-2,950 µm² a bit on the 1.5 µm library). In CsrUnit (the protection registers, `ecause`,
-`eaddr`) and MemUnit (`maddr`, `mdata`, the registers loaded when a memory instruction starts, `ll_addr`) they are
-clocked through a clock gate instead (`clock_gating=True`, the default): `cells.ClockGate`, an inverter, a `lant1`
+`eaddr`) and MemUnit (`maddr`, `mdata`) they are clocked through a clock gate instead (`clock_gating=True`, the default): `cells.ClockGate`, an inverter, a `lant1`
 latch open while the clock is low and an `an2` (`gclk = clk & en_l`), so the enable only has to settle by the rising
 edge and the gated clock can't glitch. `cells.ClockEnable` stands for one enable shared by registers:
-`ce = ClockEnable(clk, rst, en, gating)`, then `q <<= ce.reg(d)` per register; the gate is made once, at the first
+`ce = ClockEnable(clk=clk, rst=rst, en=en, gating=gating)`, then `q <<= ce.reg(d)` per register; the gate is made once, at the first
 `reg()`, and sharing is explicit (two objects make two gates). The gate's enable includes the reset, since Silicon's
 registers reset synchronously. With `clock_gating=False`, `reg()` is an ordinary register with a clock enable.
-246 bits behind 10 gates: about 0.73 mm² of multiplexers saved, the gates cost 0.07 mm² (core 23.33 → 22.33 mm²
-typical, 23.81 → 23.02 slow). The gated flip-flops see the clock ~2.2 ns late, which tightens hold on paths into them
-from ungated flip-flops (worst +1.4 ns typical).
+When introduced (246 bits behind 10 gates, before the copy registers went): about 0.73 mm² of multiplexers saved,
+the gates cost 0.07 mm² (core 23.33 → 22.33 mm² typical, 23.81 → 23.02 slow). The gated flip-flops see the clock
+~2.2 ns late, which tightens hold on paths into them from ungated flip-flops (worst +1.4 ns typical).
+
+`ce.latch(d)` makes a latch instead (`load_latches=True`, the default; otherwise it is `reg()`): open in the low phase
+of the cycles the enable is 1, through one shared `LatchEnable` cell, closing at the rising edge. That only suits a
+register that no logic reads in the cycle it is written and whose enable settles before the clock falls (half a
+cycle; the `LatchEnable`'s clock-gating check). Most load enables come from the decoder and settle at ~70 ns at the
+slow corner (CSR writes 69.5, exceptions 71.4, a memory instruction starting 71.2), too late; `ll_addr`'s (the
+`memll` load completing) settles at 18 ns, so `ll_addr` is a latch (30 bits, ~0.09 mm²). Its data comes from `maddr`;
+hold at the latches' data pins is at least +6.2 ns.
+
+Timing constraints (`scripts/ristretto.sdc`): paths from the data latches (register file, fetch queue, `ll_addr`) are
+two-cycle paths (a latch's new value is first used in the next cycle), but not paths from the clock gates' own
+latches (`*u_latch`), whose output must settle at the gate's AND within the low phase.
 
 ## Parameters
 
 `nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
-`queue_latches`, `clock_gating` (the 1.5 µm structures: latch register file, latch fetch queue, clock-gated
-registers; all default on). FPGA builds turn all three off (`ristretto.py OUT.sv 8 4 0 0 0`): plain flip-flops on
+`queue_latches`, `clock_gating`, `load_latches` (the 1.5 µm structures: latch register file, latch fetch queue,
+clock-gated registers, latch load registers; all default on). FPGA builds turn all four off
+(`ristretto.py OUT.sv 8 4 0 0 0 0`): plain flip-flops on
 one clock, no library cells. `scripts/run_tests.sh` tests both configurations and checks that they run every program
 in the same number of cycles.

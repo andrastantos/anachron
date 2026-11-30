@@ -86,7 +86,8 @@ class CsrUnit(GenericModule):
         csr_wr = self.csr_wr
         gating = self.clock_gating
         def csr_reg(addr):
-            return ClockEnable(self.clk, self.rst, csr_wr & (csr_addr == addr), gating).reg(self.wdata[27:10])
+            return ClockEnable(clk=self.clk, rst=self.rst, en=csr_wr & (csr_addr == addr),
+                               gating=gating).reg(self.wdata[27:10])
         pmem_base <<= csr_reg(CSR_PMEM_BASE)
         pmem_limit <<= csr_reg(CSR_PMEM_LIMIT)
         dmem_base <<= csr_reg(CSR_DMEM_BASE)
@@ -94,9 +95,10 @@ class CsrUnit(GenericModule):
         self.bus_cfg_write <<= csr_wr & (csr_addr == CSR_BUS_IF_CFG)
         hwi_pending = ~self.task_mode & self.int_req
         ecause_clear = self.csr_rd & (csr_addr == CSR_ECAUSE)
-        ecause <<= ClockEnable(self.clk, self.rst, self.exc | hwi_pending | ecause_clear, gating, drive=1).reg(
+        ecause <<= ClockEnable(clk=self.clk, rst=self.rst, en=self.exc | hwi_pending | ecause_clear,
+                              gating=gating, drive=1).reg(
             SelectFirst(self.exc, self.exc_cause, hwi_pending, EXC_HWI, default_port=0))
-        eaddr <<= ClockEnable(self.clk, self.rst, self.exc, gating).reg(self.exc_addr)
+        eaddr <<= ClockEnable(clk=self.clk, rst=self.rst, en=self.exc, gating=gating).reg(self.exc_addr)
 
         self.ext.addr <<= csr_addr
         self.ext.read <<= self.csr_rd
