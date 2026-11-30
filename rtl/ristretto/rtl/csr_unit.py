@@ -1,0 +1,104 @@
+"""Ristretto's CSRs (part of the execute stage): csr_ecause, csr_eaddr, the four protection registers, the read
+multiplexer (with bus_if_cfg_reg from the bus interface and the extension port for blocks outside the core), and
+the CSR addressing (TASK-mode accesses are offset by 0x8000)."""
+try:
+    from .rt_types import *
+    from .decode import zext
+except ImportError:
+    from rt_types import *
+    from decode import zext
+
+# exception causes
+EXC_HWI = 0x10
+EXC_SWI = 0x20
+EXC_UNKNOWN = 0x30
+EXC_UNALIGNED = 0x32
+EXC_INST_AV = 0x40
+EXC_MEM_AV = 0x41
+
+CSR_ECAUSE = 0x0000
+CSR_EADDR = 0x0001
+CSR_PMEM_BASE = 0x0080
+CSR_PMEM_LIMIT = 0x0081
+CSR_DMEM_BASE = 0x0082
+CSR_DMEM_LIMIT = 0x0083
+CSR_BUS_IF_CFG = 0x0200
+CSR_MACH_ARCH = 0x8000
+CSR_CAPABILITY = 0x8001
+
+
+class CsrUnit(GenericModule):
+    clk = ClkPort()
+    rst = RstPort()
+
+    w1 = Input(Half)                     # CSR address
+    task_mode = Input(logic)
+    wdata = Input(Data)
+    csr_rd = Input(logic)                # a CSR read completes
+    csr_wr = Input(logic)                # a CSR write completes
+    exc = Input(logic)
+    exc_cause = Input(Unsigned(7))
+    exc_addr = Input(Addr)
+    int_req = Input(logic)
+
+    rdata = Output(Data)
+    pmem_base = Output(MemBase)
+    pmem_limit = Output(MemBase)
+    dmem_base = Output(MemBase)
+    dmem_limit = Output(MemBase)
+    bus_cfg_write = Output(logic)
+    bus_cfg_rdata = Input(Data)
+    ext = Output(CsrPortIf)
+
+    def construct(self, has_multiply: bool = True, has_shift: bool = True):
+        self.has_multiply = has_multiply
+        self.has_shift = has_shift
+
+    def body(self):
+        ecause = Wire(Unsigned(7))
+        eaddr = Wire(Addr)
+        pmem_base = Wire(MemBase)
+        pmem_limit = Wire(MemBase)
+        dmem_base = Wire(MemBase)
+        dmem_limit = Wire(MemBase)
+        csr_addr = Wire(CsrAddr)
+        csr_addr <<= self.w1 | Select(self.task_mode, 0, 0x8000)
+        def page(v):
+            return concat("4'b0", v, "10'b0")
+        self.rdata <<= SelectFirst(
+            csr_addr == CSR_ECAUSE, zext(ecause, 7),
+            csr_addr == CSR_EADDR, eaddr,
+            csr_addr == CSR_PMEM_BASE, page(pmem_base),
+            csr_addr == CSR_PMEM_LIMIT, page(pmem_limit),
+            csr_addr == CSR_DMEM_BASE, page(dmem_base),
+            csr_addr == CSR_DMEM_LIMIT, page(dmem_limit),
+            csr_addr == CSR_BUS_IF_CFG, self.bus_cfg_rdata,
+            csr_addr == CSR_MACH_ARCH, 0,
+            csr_addr == CSR_CAPABILITY, (2 if self.has_multiply else 0) | (4 if self.has_shift else 0),
+            self.ext.claimed, self.ext.rdata,
+            default_port=0)
+
+        csr_wr = self.csr_wr
+        def csr_reg(addr, cur):
+            return Reg(Select(csr_wr & (csr_addr == addr), cur, self.wdata[27:10]))
+        pmem_base <<= csr_reg(CSR_PMEM_BASE, pmem_base)
+        pmem_limit <<= csr_reg(CSR_PMEM_LIMIT, pmem_limit)
+        dmem_base <<= csr_reg(CSR_DMEM_BASE, dmem_base)
+        dmem_limit <<= csr_reg(CSR_DMEM_LIMIT, dmem_limit)
+        self.bus_cfg_write <<= csr_wr & (csr_addr == CSR_BUS_IF_CFG)
+        ecause <<= Reg(SelectFirst(
+            self.exc, self.exc_cause,
+            ~self.task_mode & self.int_req, EXC_HWI,
+            self.csr_rd & (csr_addr == CSR_ECAUSE), 0,
+            default_port=ecause))
+        eaddr <<= Reg(Select(self.exc, eaddr, self.exc_addr))
+
+        self.ext.addr <<= csr_addr
+        self.ext.read <<= self.csr_rd
+        self.ext.write <<= csr_wr
+        self.ext.wdata <<= self.wdata
+
+        self.pmem_base <<= pmem_base
+        self.pmem_limit <<= pmem_limit
+        self.dmem_base <<= dmem_base
+        self.dmem_limit <<= dmem_limit

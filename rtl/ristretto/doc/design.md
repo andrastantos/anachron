@@ -27,6 +27,16 @@ typical corner), so Ristretto spends logic depth instead of registers.
 - Taken branches, `stm`, exceptions: X pops the instruction, sets the new PC and flushes the queue; fetch restarts
   at the target in the next cycle.
 
+Modules of the execute stage (one file each in `rtl/`): `Decode` (length, immediate, instruction classes,
+register read addresses; its outputs are the `DecodeIf` bundle), `Alu` (operand selection, logic operations, the one
+`Adder` shared by the ALU, compares, addresses and multiply steps, the `Shifter`), `BranchCond`, `PcUnit` (`$spc`,
+`$tpc`, the mode, the next-PC and pc-relative adders, jump targets, the redirect address), `MemUnit` (memory unit,
+load lock, and the multiplier's registers), `CsrUnit`, `RegFile`; `Execute` itself keeps the state machine,
+exceptions, completion and the write-back multiplexer. The split is for structure and per-module area reports: the
+flat synthesis optimizes across it (same area as one module), while a per-module synthesis
+(`pdk_15/scripts/hier15.sh`) can't, so its unit areas are upper bounds (together ~1.5 mm² above Execute
+synthesized as one block).
+
 ## Fetch
 
 - Queue: a circular buffer of `queue_words` 16-bit entries (default 8) with a read window of three words for the
