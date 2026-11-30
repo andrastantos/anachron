@@ -80,7 +80,16 @@ class BusIf(GenericModule):
             nr_last = 9
             refresh = 10
 
+        # Reset in a DRAM burst (first, middle) ends it the way a dropped request does: the request is masked, the
+        # beat in flight completes (RAS, WE, column address and write data unchanged under its CAS pulses), then
+        # precharge and idle. An immediate reset would cut the CAS pulses short (runt pulses, a byte written with
+        # whatever is on the bus). brst resets the state machine and the pin timing registers outside a burst; the
+        # registers of the access itself (address, write data, direction) reset only once the bus is idle (drst).
+        # Non-DRAM cycles and refresh are cut at the reset edge (their strobes are plain flip-flops: no runt).
+        brst = Wire(logic)
+        drst = Wire(logic)
         fsm = FSM()
+        fsm.reset_port <<= brst
         fsm.reset_value <<= BusState.idle
         fsm.default_state <<= BusState.idle
         state = Wire()
@@ -88,16 +97,18 @@ class BusIf(GenericModule):
         state <<= fsm.state
         next_state <<= fsm.next_state
         idle = state == BusState.idle
+        brst <<= self.rst & (state != BusState.first) & (state != BusState.middle)
+        drst <<= self.rst & idle
 
         # owner: 0 fetch, 1 data, 2 refresh (chosen in idle, held until the bus is idle again)
         owner_comb = SelectFirst(refresh_req, 2, self.data_req.valid, 1, default_port=0)
         owner = Wire(Unsigned(2))
-        owner <<= Select(idle, Reg(owner_comb, clock_en=idle), owner_comb)
+        owner <<= Select(idle, Reg(owner_comb, clock_en=idle, reset_port=brst), owner_comb)
         is_fetch = owner == 0
         is_data = owner == 1
         is_refresh = owner == 2
 
-        req_valid = Select(owner, self.fetch_req.valid, self.data_req.valid, 1)
+        req_valid = Select(owner, self.fetch_req.valid, self.data_req.valid, 1) & ~self.rst
         req_addr = Select(owner, self.fetch_req.addr, self.data_req.addr, 0)
         req_rnw = Select(owner, self.fetch_req.read_not_write, self.data_req.read_not_write, 1)
         req_byte_en = Select(owner, self.fetch_req.byte_en, self.data_req.byte_en, 0)
@@ -113,11 +124,11 @@ class BusIf(GenericModule):
 
         req_nram = (req_addr[26:25] == self.nram_base) & ~is_refresh
         req_dram = ~req_nram & ~is_refresh
-        dram_muxing = Select(start, Reg(req_dram, clock_en=start), req_dram)
+        dram_muxing = Select(start, Reg(req_dram, clock_en=start, reset_port=brst), req_dram)
 
         # wait states: address bits 31..28 minus one (0 -> 15)
         req_ws = (req_addr[30:27] - 1)[3:0]
-        ws_store = Reg(req_ws, clock_en=start)
+        ws_store = Reg(req_ws, clock_en=start, reset_port=brst)
         ws = Wire(Unsigned(4))
         waiting_state = (state == BusState.nr_wait) | (state == BusState.nr_dual_wait)
         ws <<= Reg(Select(start,
@@ -127,9 +138,9 @@ class BusIf(GenericModule):
                           req_ws))
         waiting = ~self.dram.n_wait | (ws != 0)
         nr_16bit = Wire(logic)
-        nr_16bit <<= Reg((req_byte_en == 3) & req_nram, clock_en=start)
+        nr_16bit <<= Reg((req_byte_en == 3) & req_nram, clock_en=start, reset_port=brst)
         nr_access = Wire(logic)
-        nr_access <<= Reg(req_nram, clock_en=start)
+        nr_access <<= Reg(req_nram, clock_en=start, reset_port=brst)
 
         fsm.add_transition(BusState.idle, req_valid & is_refresh, BusState.refresh)
         fsm.add_transition(BusState.idle, req_valid & req_nram, BusState.nr_first)
@@ -151,30 +162,30 @@ class BusIf(GenericModule):
 
         # ---- address
         bank_sel = Select(bank_size, req_addr[16], req_addr[18], req_addr[20], req_addr[22])
-        bank = Select(start, Reg(bank_sel, clock_en=start), bank_sel)
+        bank = Select(start, Reg(bank_sel, clock_en=start, reset_port=brst), bank_sel)
         row_in = Select(dram_muxing,
                         req_addr[21:11],
                         concat(req_addr[21], req_addr[19], req_addr[17], req_addr[15:8]))
         row = Wire(Unsigned(11))
-        row <<= Reg(Select(is_refresh, row_in, refresh_row), clock_en=start)
+        row <<= Reg(Select(is_refresh, row_in, refresh_row), clock_en=start, reset_port=brst)
         col = Wire(Unsigned(11))
         col <<= Reg(Select(dram_muxing,
                            req_addr[10:0],
                            concat(req_addr[20], req_addr[18], req_addr[16], req_addr[7:0])),
-                    clock_en=accept)
+                    clock_en=accept, reset_port=drst)
         rnw = Wire(logic)
-        rnw <<= Reg(req_rnw, clock_en=start, reset_value_port=1)
+        rnw <<= Reg(req_rnw, clock_en=start, reset_port=drst, reset_value_port=1)
         drive_data = Wire(logic)
-        drive_data <<= Reg(~req_rnw, clock_en=start)
+        drive_data <<= Reg(~req_rnw, clock_en=start, reset_port=drst)
         byte_en = Wire(Unsigned(2))
-        byte_en <<= Select(accept, Reg(req_byte_en, clock_en=accept), req_byte_en)
+        byte_en <<= Select(accept, Reg(req_byte_en, clock_en=accept, reset_port=drst), req_byte_en)
         wdata = Wire(Half)
-        wdata <<= Reg(Select(req_byte_en[0], concat(req_data[7:0], req_data[7:0]), req_data), clock_en=accept)
+        wdata <<= Reg(Select(req_byte_en[0], concat(req_data[7:0], req_data[7:0]), req_data), clock_en=accept, reset_port=drst)
 
         # ---- control pins, registered (glitch-free)
         ras_active = (next_state == BusState.first) | (next_state == BusState.middle) | (next_state == BusState.precharge)
-        ras_a = Reg((ras_active & ((bank == bank_swap) | (~bank_swap & single_bank))) | (next_state == BusState.refresh))
-        ras_b = Reg((ras_active & ((bank != bank_swap) | (bank_swap & single_bank))) | (next_state == BusState.refresh))
+        ras_a = Reg((ras_active & ((bank == bank_swap) | (~bank_swap & single_bank))) | (next_state == BusState.refresh), reset_port=brst)
+        ras_b = Reg((ras_active & ((bank != bank_swap) | (bank_swap & single_bank))) | (next_state == BusState.refresh), reset_port=brst)
         n_nren = Wire(logic)
         n_nren <<= Reg((next_state != BusState.nr_first) & (next_state != BusState.nr_wait) &
                        (next_state != BusState.nr_dual_first) & (next_state != BusState.nr_dual_wait), reset_value_port=1)
@@ -190,15 +201,15 @@ class BusIf(GenericModule):
                   (next_state == BusState.nr_wait) | (next_state == BusState.nr_dual) | (next_state == BusState.nr_dual_first) |
                   (next_state == BusState.nr_dual_wait) | (next_state == BusState.nr_last) | (next_state == BusState.refresh))
         win_a_0 = Wire(logic)
-        win_a_0 <<= Reg(~byte_en[0] | no_col, reset_value_port=1)
+        win_a_0 <<= Reg(~byte_en[0] | no_col, reset_value_port=1, reset_port=brst)
         win_a_1 = Wire(logic)
-        win_a_1 <<= Reg(~byte_en[1] | no_col, reset_value_port=1)
+        win_a_1 <<= Reg(~byte_en[1] | no_col, reset_value_port=1, reset_port=brst)
         win_b_0 = Wire(logic)
-        win_b_0 <<= NegReg(win_a_0, reset_value_port=1)
+        win_b_0 <<= NegReg(win_a_0, reset_value_port=1, reset_port=brst)
         win_c_1 = Wire(logic)
-        win_c_1 <<= Reg(win_a_1, reset_value_port=1)
+        win_c_1 <<= Reg(win_a_1, reset_value_port=1, reset_port=brst)
         win_b_1 = Wire(logic)
-        win_b_1 <<= NegReg(win_a_1, reset_value_port=1)
+        win_b_1 <<= NegReg(win_a_1, reset_value_port=1, reset_port=brst)
         dram_n_cas_0 = win_a_0 | win_b_0 | self.clk
         dram_n_cas_1 = win_b_1 | win_c_1 | ~self.clk
 
@@ -206,7 +217,7 @@ class BusIf(GenericModule):
         self.dram.n_ras_b <<= ~ras_b
         self.dram.n_cas_0 <<= dram_n_cas_0 & nr_n_cas_0
         self.dram.n_cas_1 <<= dram_n_cas_1 & nr_n_cas_1
-        col_neg = NegReg(col)
+        col_neg = NegReg(col, reset_port=drst)
         row_phase = ((state == BusState.first) | (state == BusState.nr_first) | (state == BusState.nr_dual_first) |
                      (state == BusState.refresh)) & self.clk
         self.dram.addr <<= Select(row_phase, col_neg, row)
@@ -219,10 +230,10 @@ class BusIf(GenericModule):
         second_byte <<= Reg(Select(n_nren, second_byte | nr_cas_1, 0))
         data_out_low = NegReg(Select(nr_access,
                                      wdata[7:0],
-                                     Select(nr_16bit & (second_byte | nr_cas_1 | ~nr_n_cas_1), wdata[7:0], wdata[15:8])))
+                                     Select(nr_16bit & (second_byte | nr_cas_1 | ~nr_n_cas_1), wdata[7:0], wdata[15:8])), reset_port=drst)
         data_out_high = Reg(Select(nr_access,
                                    wdata[15:8],
-                                   Select(nr_16bit & (second_byte | nr_cas_1), wdata[7:0], wdata[15:8])))
+                                   Select(nr_16bit & (second_byte | nr_cas_1), wdata[7:0], wdata[15:8])), reset_port=drst)
         self.dram.data_out <<= Select(self.clk, data_out_low, data_out_high)
 
         self.dram.n_nren <<= n_nren

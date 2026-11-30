@@ -75,7 +75,9 @@ class Dram(GenericModule):
             CLK             \___/^^^\___/^^^\___/^^^\___/^^^\___/^^^\___/^^^\___/^^^\___/^^^\___/^^^\___/^^^\__
         """
 
-        row_addr = Reg(self.addr, clock_en=latch_row)
+        # no reset: a DRAM chip has none, and a column cycle that completes while the system is in reset (Ristretto's
+        # bus interface finishes the beat in flight) must still use the row latched by the last RAS
+        row_addr = Reg(self.addr, clock_en=latch_row, reset_port=0)
         col_addr = Select(latch_col, Reg(self.addr, clock_en=latch_col), self.addr)
 
         mem = Memory(MemoryConfig(

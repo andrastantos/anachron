@@ -113,6 +113,18 @@ delays. Not met: the column address and write data change at the edge on which t
 t_DS -2.9 ns: they arrive after CAS), as in Espresso's bus interface. Moving them to the other edge trades the
 setup race for a t_CAH race; open.
 
+**Glitch-free strobes and reset.** RAS and `n_nren` come straight from flip-flops; each CAS pin is one complex gate,
+`(clk | win_a | win_b) & nr_n_cas` (CAS1 with `~clk`), whose window inputs are a flip-flop and its copy on the other
+edge, so in every reachable transition its inputs change in one direction (checked on the gate netlist with every
+arrival order, over 17 M edges of simulation). Reset in a DRAM burst (`first`, `middle`) ends it the way a dropped
+request does: the request is masked, the beat in flight completes, then precharge and idle; the state machine and
+the pin registers reset outside a burst (`brst`), the access's own registers (address, write data, direction) once
+the bus is idle (`drst`). An immediate reset cut CAS0 short (a runt of ~2.7 ns while RAS was low: a byte written
+with whatever was on the bus). Checked with resets injected in every bus state (1 and 4 cycles): no hazard, CAS low
+only with RAS low, RAS, WE and the data drive steady at CAS edges. Non-DRAM cycles and refresh are cut at the reset
+edge (clean edges). The test system's DRAM model no longer resets its row latch (`rtl/espresso/fpga_system.py`;
+a DRAM chip has no reset).
+
 ## CSRs and system
 
 `csr_ecause`, `csr_eaddr`, the four protection registers, `bus_if_cfg_reg`, `csr_mach_arch`, `csr_capability`.
