@@ -104,6 +104,15 @@ written from those waveforms and from the edge choices in Espresso's `bus_if.py`
 state machine has Espresso's structure without the DMA and external-master states. An independent design could
 save some of its area; not done yet.
 
+**DRAM pin timing** (`scripts/ristretto_io.sdc`, `scripts/io_timing.sh SYNTH_DIR [LIB] [WIRE_LOAD]`): the CAS pins
+carry the clock through one gate each, so they are generated clocks; read data is constrained from CAS falling,
+the address and write data against it, t_AA and t_RAC through a measured core input delay. `io_timing.sh` prints
+the largest DRAM parameters the netlist allows (at the core's pins; pad and board delays are SDC parameters).
+At 8 MHz, slow corner, large wire load: t_CAC <= 53.5 ns, t_AA <= 51.7, t_RAC <= 118.4, minus pad and board
+delays. Not met: the column address and write data change at the edge on which their CAS falls (t_ASC -4.9 ns,
+t_DS -2.9 ns: they arrive after CAS), as in Espresso's bus interface. Moving them to the other edge trades the
+setup race for a t_CAH race; open.
+
 ## CSRs and system
 
 `csr_ecause`, `csr_eaddr`, the four protection registers, `bus_if_cfg_reg`, `csr_mach_arch`, `csr_capability`.
