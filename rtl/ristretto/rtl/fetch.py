@@ -8,7 +8,7 @@ out of the queue's first three entries (no instruction register).
   pops 1..3 words when it completes an instruction.
 * Bursts: a burst starts when the queue has room for `min_burst` words, counting words still on their way, and the
   data port isn't about to use the bus (`hold`). It continues while there is room, until the last word of a
-  512-byte DRAM page, a redirect, or `hold`. The bus interface ends a burst when 'valid' drops.
+  512-byte DRAM page, a redirect, or `hold` (unless the queue, counting words on their way, has fewer than 4). The bus interface ends a burst when 'valid' drops.
 * Redirect (taken branch, mode change, exception, reset): the execute stage gives the new logical address and mode;
   the queue is emptied in the next cycle and words still on their way from the old stream are dropped.
 * TASK mode: the physical word address is the logical one plus csr_pmem_base (bits 27..10 of the byte address); a
@@ -103,7 +103,13 @@ class Fetch(GenericModule):
         gap = Wire(logic)
         page_end = fetch_addr[7:0] == 0xff
         can_start = (room >= self.min_burst) & ~self.hold & ~gap
-        can_continue = (room != 0) & ~self.hold
+        # A data access ends the running burst, except while the queue (with the words on their way) holds fewer
+        # than 4 words: the instruction after the access would then not be complete, and a new burst after the
+        # access costs more than the beat the access waits (sort_insertion's inner loop: a load and a store each
+        # cut the burst, the store one word before the end of the 32-bit loop branch). 4 is the best of 3..6 on the
+        # opt kernels; 3 changes nothing, 5 and 6 delay the accesses too often.
+        short = (count + inflight) < 4
+        can_continue = (room != 0) & (~self.hold | short)
         want = Select(bursting, can_start, can_continue)
         # an access violation needs no bus: push one AV word per cycle instead, once the words requested before it
         # have arrived (they must enter the queue first)
@@ -124,20 +130,18 @@ class Fetch(GenericModule):
         avs = [Wire(logic) for _ in range(n)]
         if self.latches:
             # Latches, transparent while the clock is low. Their enables (response valid, drop, av_push, the write
-            # pointer) all come from flip-flops, so they have settled before the clock falls; the redirect (late, from the execute stage) is left out: a
-            # word written into an entry that a redirect empties is never used. A word written in the low phase is
-            # counted at the next edge, so the execute stage only uses it once the latch has closed: no bypass.
-            # The data is a falling-edge copy of the response and the AV flag (17 flip-flops): stable from the latch
-            # opening until half a cycle after it closes (the closing comes late, through the gating gate and the
-            # enable's buffers; data straight from the rising-edge response register would violate hold).
-            data_n = Wire(Half)
+            # pointer) all come from flip-flops, so they have settled before the clock falls; the redirect (late, from
+            # the execute stage) is left out: a word written into an entry that a redirect empties is never used. A
+            # word written in the low phase is counted at the next edge, so the execute stage only uses it once the
+            # latch has closed: no bypass. The data must be stable from the latch opening until half a cycle after it
+            # closes (the closing comes late, through the gating gate and the enable's buffers): the bus interface's
+            # response is a falling-edge register already, and the AV flag gets a falling-edge copy.
             av_n = Wire(logic)
-            data_n <<= NegReg(self.bus_rsp.data)
             av_n <<= NegReg(av_push)
             # The enable's last gate is an explicit library NOR2 with the clock on one input (cells.LatchEnable).
             for i in range(n):
                 we = latch_enable(self.clk, (rsp_keep | av_push) & (wr_ptr == i), drive=2)
-                words[i] <<= HighLatch(data_n, we, reset_port=0)
+                words[i] <<= HighLatch(self.bus_rsp.data, we, reset_port=0)
                 avs[i] <<= HighLatch(av_n, we, reset_port=0)
         else:
             for i in range(n):

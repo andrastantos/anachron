@@ -42,11 +42,12 @@ synthesized as one block).
 - Queue: a circular buffer of `queue_words` 16-bit entries (default 8) with a read window of three words for the
   execute stage. Each entry carries an access-violation flag (a fetch AV becomes `exc_inst_av` when X reaches it).
   The entries are latches (`queue_latches=True`, the default), transparent while the clock is low: their data (the
-  bus interface's response register, the AV flag) and enables (response valid, drop, AV push, write pointer) all
+  bus interface's falling-edge response register, the AV flag) and enables (response valid, drop, AV push, write pointer) all
   come from flip-flops, the late redirect is left out of the enable (a word written into an entry a redirect empties
   is never used), and a word is counted at the next edge, so the execute stage only uses it once its latch has
-  closed: no write register and no bypass. The data is a falling-edge copy of the response and the AV flag (17
-  flip-flops), for the same hold reason as in the register file. Fetch block 3.79 → 2.76 mm².
+  closed: no write register and no bypass. The data must be stable until half a cycle after the latch closes, for
+  the same hold reason as in the register file: the response is a falling-edge register (see "Read path" under the
+  bus interface), and the AV flag has a falling-edge copy. Fetch block 3.79 → 2.76 mm².
 
 In both the register file and the queue, the last gate of every latch enable is a library NOR2 with the clock on one
 input (`rtl/cells.py`, `LatchEnable`: `nr2v1x4` for the register file's 32-latch enables, `nr2v1x2` for the queue's),
@@ -63,7 +64,8 @@ by gate, the enable must be held closed by the clock while it is high, each gate
 at its controlling value).
 - Bursts: a burst starts when the queue has room for at least `min_burst` words (counting words still to arrive)
   and runs until the queue is full, the end of a 512-byte DRAM page, a taken branch, or the execute stage needing
-  the bus for a data access. The bus interface can end a burst after any beat; responses already on their way after
+  the bus for a data access (but not before the queue, counting words still to arrive, holds 4 words: otherwise the
+  instruction after the access is incomplete and needs a burst of its own after it). The bus interface can end a burst after any beat; responses already on their way after
   a flush are dropped.
 - TASK mode: the fetch address is translated once per burst (`$tpc` + `csr_pmem_base`, limit check at 1 KB
   granularity: a burst never crosses a 1 KB boundary because it stops at 512-byte pages).
@@ -119,7 +121,7 @@ At 8 MHz, large wire load, typical / slow corner, by `cas_delay`:
 
 | | 0 | 2 | 3 (default) | 4 |
 |---|---|---|---|---|
-| t_CAC <= | 55.3 / 53.5 | 51.5 / 47.1 | 49.1 / 43.6 | 46.7 / 40.2 |
+| t_CAC <= | 55.3 / 53.5 | 51.5 / 47.1 | 47.6 / 42.5 | 46.7 / 40.2 |
 | t_ASC margin | -3.5 / -4.9 | +3.2 / +4.6 | +5.6 / +8.1 | +8.0 / +11.6 |
 | t_DS margin | -2.0 / -2.9 | +4.7 / +6.6 | +6.8 / +9.4 | +8.9 / +12.3 |
 
@@ -127,6 +129,25 @@ At 8 MHz, large wire load, typical / slow corner, by `cas_delay`:
 `ristretto_addr_skew`). The typical library is the fastest corner characterized; a faster one shrinks the delay and
 the address path alike. t_AA <= 51.7 and t_RAC <= 118.4 (slow) don't change. The cost besides t_CAC: the CAS pulse
 is the delay shorter (half a cycle minus ~10 ns at slow) and three delay cells (~0.01 mm²).
+The t_CAC column for 3 is measured with the falling-edge response register (below), which puts a multiplexer between
+the high-byte data pins and their sampling register; the other columns are from before it (it costs 1.1-1.5 ns).
+
+**Read path.** A DRAM beat's low byte is sampled at the end of its column cycle C (`din_low`, rising edge), the high
+byte in the middle of C+1 (CAS1 falls at the start of C+1). The response register `rsp_data` is a falling-edge
+register loaded in the middle of C+1, from `din_low` and the high-byte pins directly (non-DRAM beats: from `din_low`
+and `nr_din_high`, both loaded by the end of C), and the response is valid in C+1. Its consumers:
+- the fetch queue's latches, open in the low phase of C+1: the data is there when they open and stays until the
+  middle of C+2, half a cycle after they close, so the queue needs no copy of its own; a fetched word can be decoded
+  in C+2;
+- the memory unit: load data into the register file's write register, `mdata` (first half of a 32-bit load) and the
+  PC (memory-indirect jumps) at the end of C+1, half-cycle paths (40.5 ns slack at the slow corner, large wire load).
+The beat's byte enables are held in a register (`rsp_be`) for C+1, where `byte_en` already shows the next beat's.
+Before (2026-12-01) the response was a rising-edge register loaded at the end of C+1 and valid in C+2, and the queue
+kept a falling-edge copy of it: every read was a cycle longer, and 24 more flip-flops. The change saves a cycle on
+every refill after a taken branch or exception and on every load: opt kernels (-O2) -5.8% cycles (geometric mean;
+-2.1 to -9.0% each), random programs -1.35%. Faster fetch makes loads and stores reach execute earlier, so they cut
+the running burst earlier; the burst rule under Fetch (4 words) keeps that from leaving the next instruction
+incomplete (without it `sort_insertion` ran 16% slower).
 
 **Glitch-free strobes and reset.** RAS, `n_nren` and `n_we` come straight from flip-flops; each CAS pin is
 `(clk | clk_d | win_a | win_b) & nr_n_cas` (CAS1 with `~clk`, `~clk_d`), instantiated as library cells

@@ -13,8 +13,8 @@ Pin behaviour is the Anachron bus (anachron/docs/cpu_espresso/external_bus_timin
   0x80), with an 11-bit row counter; bus_if_cfg_reg.refresh_disable turns it off.
 
 Requesters are served in priority order refresh, data, fetch; arbitration happens in the idle state only, and the
-winner keeps the bus until its burst ends. Read data comes back on the owner's response port two cycles after the
-beat's column cycle. DMA (and external bus masters) are not implemented: n_dack and tc are inactive.
+winner keeps the bus until its burst ends. Read data comes back on the owner's response port in the cycle after the
+beat's column cycle, from the middle of that cycle (a falling-edge register). DMA (and external bus masters) are not implemented: n_dack and tc are inactive.
 
 bus_if_cfg_reg (CSR 0x0200): bits 7..0 refresh divider, 8 refresh disable, 10..9 DRAM bank size (0: 128k, 1: 512k,
 2: 2M, 3: 8M per bank: the bank select is word-address bit 16, 18, 20 or 22), 11 bank swap, 12 single bank (both
@@ -265,14 +265,21 @@ class BusIf(GenericModule):
         din_low = Wire(Byte)
         din_low <<= Reg(self.dram.data_in, clock_en=(state == BusState.nr_wait) | (state == BusState.first) | (state == BusState.middle))
         nr_din_high = Reg(self.dram.data_in, clock_en=(state == BusState.nr_dual_wait))
-        din_high = Select(nr_access, NegReg(self.dram.data_in), Select(nr_16bit, din_low, nr_din_high))
+        # The response is a falling-edge register, loaded in the middle of the cycle after the beat (C+1) and valid
+        # in that cycle: a DRAM beat's high byte is on the pins then (CAS1 falls at the start of C+1), its low byte
+        # and a non-DRAM beat's bytes are in din_low / nr_din_high since the end of C. Its consumers see it from the
+        # middle of C+1 to the middle of C+2: the fetch queue's latches (open in the low phase of C+1, closed long
+        # before it changes) and the memory unit (half-cycle paths into rising-edge registers at the end of C+1).
+        # rsp_be: the beat's byte enables, held from its column cycle (byte_en already shows the next beat's in C+1).
+        rsp_be = Reg(byte_en)
+        din_high = Select(nr_access, self.dram.data_in, Select(nr_16bit, din_low, nr_din_high))
         rsp_data = Wire(Half)
-        rsp_data <<= Reg(Select(byte_en,
-                                0,
-                                concat("8'b0", din_low),
-                                concat("8'b0", din_high),
-                                concat(din_high, din_low)))
-        self.data_rsp.valid <<= Reg(Reg(read_beat & is_data))
-        self.fetch_rsp.valid <<= Reg(Reg(read_beat & is_fetch))
+        rsp_data <<= NegReg(Select(rsp_be,
+                                   0,
+                                   concat("8'b0", din_low),
+                                   concat("8'b0", din_high),
+                                   concat(din_high, din_low)))
+        self.data_rsp.valid <<= Reg(read_beat & is_data)
+        self.fetch_rsp.valid <<= Reg(read_beat & is_fetch)
         self.data_rsp.data <<= rsp_data
         self.fetch_rsp.data <<= rsp_data
