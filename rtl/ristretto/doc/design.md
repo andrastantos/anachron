@@ -214,15 +214,16 @@ CSRs (SCHEDULER mode only), all reset to 0:
 | `0x0303 + 4i` | `dma_cha_i_status` | R | 0 active, 1 req_pending, 2 int_pending |
 | `0x0310` | `dma_int_stat` | R/W1C | a pending bit per channel |
 
-Where the documentation was resolved (and what to fix there):
+Where the documentation was resolved (fixed in `cpu_espresso/dma.rst`, `pinout.rst` and `uarch.rst` on 2026-12-02):
 - `dma.rst` lists the registers at `0x400_0c00 + 4k` (memory-mapped offsets from an older design);
   `csr_summary.rst` has CSRs `0x0300` ... `0x0310`, Ristretto's (and Espresso's) scheme.
 - `dma.rst`'s config table lists bit 2 twice (int_enable and is_master); the code numbers them 2 and 3 and shifts
   the rest: high_priority 4, polarity 5, no-CDC 6. Ristretto uses the code's numbering.
 - Polarity: `dma.rst` calls the bit `req_active_low` (set: active low; reset 0: active high, as `pinout.rst`'s
   "active high DMA request" says); the code calls it `req_polarity`, 1 = active high, so its reset value 0 means
-  active low. Ristretto follows the code (software written for Espresso works unchanged); the documentation needs
-  the fix.
+  active low. Ristretto follows the code (software written for Espresso works unchanged), and so does the
+  documentation now (`req_polarity`, 1 = active high, reset 0 = active low; `pinout.rst`: "programmable polarity").
+- `uarch.rst` gave `bus_if_cfg_reg` at `0x400_0800` (the same old map); it is CSR `0x0200`.
 - Espresso reads the config register back in another bit order and without int_enable; Ristretto reads it back as
   written ("R/W").
 - Deactivation: not documented. Ristretto: a config write deactivates a channel (the documented programming order
@@ -236,8 +237,9 @@ priority, external wait states from a device (`n_wait`), CSR read-back, and a bu
 3,000 cycles for 30, checking every cycle that the core has let go. The script checks the program's result, the
 data every device received, `tc` (on each block's last transfer only), the transfer lengths, the arbitration order,
 the grants, and the refresh rate. The instruction-set simulator doesn't model DMA, so the program runs without the
-lockstep comparison. The test system ties `n_wait` to 0 when no device is selected, as in a DMA cycle; the bench
-models a pull-up there (with Espresso's DMA cycles, which also use `n_wait`, the system would hang the same way).
+lockstep comparison. The test system (`rtl/espresso/fpga_system.py`) used to drive `n_wait` 0 when no device was
+selected, as in a DMA cycle, which hung any DMA cycle (Espresso's too); since 2026-12-02 it reads 1 then, as the
+board's pull-up would.
 
 ## Refresh
 

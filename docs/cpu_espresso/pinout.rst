@@ -40,13 +40,13 @@ Pin Number Pin Name    Pin Direction   Description
 28         sys_clk     Input           Clock input
 29         n_rst       Input           Active low reset input
 30         n_int       Input           Active low interrupt input
-31         drq_0       Input           Active high DMA channel 0 request input
+31         drq_0       Input           DMA channel 0 request input (programmable polarity)
 32         n_dack_0    Output          Active low DMA channel 0 grant output
-33         drq_1       Input           Active high DMA channel 1 request input
+33         drq_1       Input           DMA channel 1 request input (programmable polarity)
 34         n_dack_1    Output          Active low DMA channel 1 grant output
-35         drq_2       Input           Active high DMA channel 2 request input
+35         drq_2       Input           DMA channel 2 request input (programmable polarity)
 36         n_dack_2    Output          Active low DMA channel 2 grant output
-37         drq_3       Input           Active high DMA channel 3 request input
+37         drq_3       Input           DMA channel 3 request input (programmable polarity)
 38         n_dack_3    Output          Active low DMA channel 3 grant output
 39         dma_tc      Output          Active high DMA terminal count output
 40         VCC         5V power        Power input

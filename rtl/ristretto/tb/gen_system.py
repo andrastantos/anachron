@@ -33,8 +33,7 @@ fa = espresso / "anacron_fpga"
 #   1: memory to I/O, burst: requests continuously, active low (pin low), synchronous; takes the DRAM's output at the
 #      end of each n_dack cycle
 #   2: I/O to memory, burst: requests continuously, active high; drives 0xa0, 0xa1, ...; holds n_wait low for the
-#      first 3 cycles of each transfer (the test system's n_wait is 0 when no device is selected, as in a DMA cycle:
-#      the bench models a pull-up there instead)
+#      first 3 cycles of each transfer
 #   3: bus master: requests (active high), and keeps requesting while it holds the bus: from the grant (n_dack low)
 #      30 cycles, checking every cycle
 #      that the core has released it (bus_en low, every strobe inactive, the data bus not driven), then rests 3000
@@ -62,9 +61,9 @@ dma_devices = """
     assign dma_drq[1] = !(live >= 20);                              // active low: always requesting
     assign dma_drq[2] = live >= 20;
     assign dma_drq[3] = live >= 20 && dev3_state != 2;               // a master holds its request while it has the bus
-    // n_wait: the system's when a non-DRAM device is selected, else a pull-up, except that device 2 holds it low for
+    // n_wait: the system's (1 when no device is selected: the board's pull-up), except that device 2 holds it low for
     // the first 3 cycles of each of its transfers (external wait states)
-    assign cpu_n_wait = !ext_bus_n_nren ? ext_bus_n_wait : !(!ext_bus_n_dack[2] && (prev_dack[2] || dack_len[2] < 3));
+    assign cpu_n_wait = ext_bus_n_wait && !(!ext_bus_n_dack[2] && (prev_dack[2] || dack_len[2] < 3));
     assign sys_data_out = !ext_bus_n_dack[0] ? dev0_data : !ext_bus_n_dack[2] ? dev2_data : ext_bus_data_out;
     always @(posedge clk) if (rst) live <= 0; else if (live < 20) live <= live + 1;
     always @(posedge clk) if (live >= 20) begin

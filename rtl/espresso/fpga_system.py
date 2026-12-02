@@ -258,7 +258,9 @@ class AddrDecode(GenericModule):
         del data_port
         del n_wait_port
         self.brew_if.data_in <<= SelectOne(*data_mux_selectors)
-        self.brew_if.n_wait <<= SelectOne(*n_wait_selectors)
+        # n_wait is pulled up on the board: with no device selected (DRAM, refresh and DMA cycles, idle) it must read 1,
+        # not 0 (a DMA cycle, which uses n_wait and selects no device here, would otherwise wait forever)
+        self.brew_if.n_wait <<= SelectOne(*n_wait_selectors, default_port=1)
 
 
 

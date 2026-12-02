@@ -133,9 +133,9 @@ Bus interface CSR
 .................
 
 ================ =================================== ============ =========== ============================================
-Offset           Name                                Access       Reset value Description
+CSR address      Name                                Access       Reset value Description
 ================ =================================== ============ =========== ============================================
-0x400_0800       :code:`bus_if_cfg_reg`              R/W          0x0000_0080 Bus interface configuration register
+0x0200           :code:`bus_if_cfg_reg`              R/W          0x0000_0080 Bus interface configuration register
 ================ =================================== ============ =========== ============================================
 
 Various bit-fields in this register control the aspects of the operation of the bus interface:

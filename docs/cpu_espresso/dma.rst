@@ -45,29 +45,32 @@ DMA channels can be configured as 'high' or 'low' priority. The DMA controller u
 Register interface
 ------------------
 
-The DMA engine registers are mapped as CSRs. The layout of the registers is as follows:
+The DMA engine registers are mapped as CSRs (see :doc:`csr_summary`), accessible from SCHEDULER mode only. The layout
+of the registers is as follows:
 
 ================= =========================== ============ ================================
-Offset            Name                        Access       Description
+CSR address       Name                        Access       Description
 ================= =========================== ============ ================================
-0x400_0c00        :code:`dma_cha_0_addr`       R/W          Channel 0 address register (first/current address of transfer)
-0x400_0c04        :code:`dma_cha_0_limit`      R/W          Channel 0 limit register (last address of transfer)
-0x400_0c08        :code:`dma_cha_0_config`     R/W          Channel 0 configuration register
-0x400_0c0c        :code:`dma_cha_0_status`     R            Channel 0 status register
-0x400_0c10        :code:`dma_cha_1_addr`       R/W          Channel 1 address register (first/current address of transfer)
-0x400_0c14        :code:`dma_cha_1_limit`      R/W          Channel 1 limit register (last address of transfer)
-0x400_0c18        :code:`dma_cha_1_config`     R/W          Channel 1 configuration register
-0x400_0c1c        :code:`dma_cha_1_status`     R            Channel 1 status register
-0x400_0c20        :code:`dma_cha_2_addr`       R/W          Channel 2 address register (first/current address of transfer)
-0x400_0c24        :code:`dma_cha_2_limit`      R/W          Channel 2 limit register (last address of transfer)
-0x400_0c28        :code:`dma_cha_2_config`     R/W          Channel 2 configuration register
-0x400_0c2c        :code:`dma_cha_2_status`     R            Channel 2 status register
-0x400_0c30        :code:`dma_cha_3_addr`       R/W          Channel 3 address register (first/current address of transfer)
-0x400_0c34        :code:`dma_cha_3_limit`      R/W          Channel 3 limit register (last address of transfer)
-0x400_0c38        :code:`dma_cha_3_config`     R/W          Channel 3 configuration register
-0x400_0c3c        :code:`dma_cha_3_status`     R            Channel 3 status register
-0x400_0c40        :code:`dma_int_stat`        R/W1C        Interrupt status register (for all channels)
+0x0300            :code:`dma_cha_0_addr`       R/W          Channel 0 address register (first/current address of transfer)
+0x0301            :code:`dma_cha_0_limit`      R/W          Channel 0 limit register (last address of transfer)
+0x0302            :code:`dma_cha_0_config`     R/W          Channel 0 configuration register
+0x0303            :code:`dma_cha_0_status`     R            Channel 0 status register
+0x0304            :code:`dma_cha_1_addr`       R/W          Channel 1 address register (first/current address of transfer)
+0x0305            :code:`dma_cha_1_limit`      R/W          Channel 1 limit register (last address of transfer)
+0x0306            :code:`dma_cha_1_config`     R/W          Channel 1 configuration register
+0x0307            :code:`dma_cha_1_status`     R            Channel 1 status register
+0x0308            :code:`dma_cha_2_addr`       R/W          Channel 2 address register (first/current address of transfer)
+0x0309            :code:`dma_cha_2_limit`      R/W          Channel 2 limit register (last address of transfer)
+0x030a            :code:`dma_cha_2_config`     R/W          Channel 2 configuration register
+0x030b            :code:`dma_cha_2_status`     R            Channel 2 status register
+0x030c            :code:`dma_cha_3_addr`       R/W          Channel 3 address register (first/current address of transfer)
+0x030d            :code:`dma_cha_3_limit`      R/W          Channel 3 limit register (last address of transfer)
+0x030e            :code:`dma_cha_3_config`     R/W          Channel 3 configuration register
+0x030f            :code:`dma_cha_3_status`     R            Channel 3 status register
+0x0310            :code:`dma_int_stat`        R/W1C        Interrupt status register (for all channels)
 ================= =========================== ============ ================================
+
+All registers reset to 0.
 
 The configuration register layout is identical for all channels:
 
@@ -77,10 +80,10 @@ Bit-field  Name                                Description
 0          :code:`dma_cfg_bit_single`          If set, the DMA channel operates in single request mode. If cleared, it operates in burst mode
 1          :code:`dma_cfg_bit_read_not_write`  If set, the DMA channel transfers from memory. If cleared, it transfers to memory
 2          :code:`dma_cfg_bit_int_enable`      If set, interrupts are enabled for the DMA channel. If cleared, no interrupts are generated
-2          :code:`dma_cfg_bit_is_master`       If set, the DMA channel is used as a bus-master requestor. If cleared, it is a normal DMA channel
-3          :code:`dma_cfg_bit_high_priority`   If set, the DMA channel has high arbitration priority. If cleared, it has low priority
-4          :code:`dma_cfg_bit_req_active_low`  If set, the DMA channel request pin is active low. If cleared, it is active high
-5          :code:`dma_cfg_bit_req_no_cdc`      If set, the DMA channel assumes a synchronous requestor. If cleared, an asynchronous requestor is assumed
+3          :code:`dma_cfg_bit_is_master`       If set, the DMA channel is used as a bus-master requestor. If cleared, it is a normal DMA channel
+4          :code:`dma_cfg_bit_high_priority`   If set, the DMA channel has high arbitration priority. If cleared, it has low priority
+5          :code:`dma_cfg_bit_req_polarity`    If set, the DMA channel request pin is active high. If cleared, it is active low (the reset value)
+6          :code:`dma_cfg_bit_req_no_cdc`      If set, the DMA channel assumes a synchronous requestor. If cleared, an asynchronous requestor is assumed
 ========== =================================== ================================
 
 The status register layout is identical for all channels:
@@ -107,6 +110,8 @@ Bit-field  Name                          Description
 These bits are set whenever the corresponding DMA channel starts requesting an interrupt. The bits (and the corresponding interrupt request) can be cleared by writing a '1' into the proper bit in the `dma_int_stat` register.
 
 A DMA transfer is programmed by setting the appropriate configuration register bits, the limit register and finally writing the address register. The act of writing the address register will activate the DMA channel.
+
+The configuration register reads back as written. Since the request polarity bit resets to 0 (active low), a channel with an active-high requestor must be configured before it is activated.
 
 An active DMA channel is accepting requests as long its address register is less then or equal to its limit register. Upon the last transfer, the :code:`dma_tc` output pin is asserted to signal the peripheral that the DMA transfer completed. At the same time, a CPU interrupt is raised (if interrupts are enabled). The interrupt pending bit reflects the fact that an interrupt is raised. This bit can be cleared by writing a '1' to the appropriate bit of the :code:`dma_int_stat` register.
 
