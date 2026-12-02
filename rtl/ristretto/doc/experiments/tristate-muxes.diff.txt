@@ -1,0 +1,348 @@
+diff --git a/rtl/ristretto/README.md b/rtl/ristretto/README.md
+index 5b8e113..fac860b 100644
+--- a/rtl/ristretto/README.md
++++ b/rtl/ristretto/README.md
+@@ -12,7 +12,7 @@ counters yet (extension ports are in place).
+ | `doc/spec.md` | what Ristretto implements, with the ISS as the primary source |
+ | `doc/design.md` | the microarchitecture |
+ | `doc/iss_followups.md` | places where the ISS (or the toolchain) should say more |
+-| `rtl/` | Silicon sources: `ristretto.py` (top, `python3 ristretto.py OUT.sv` generates SystemVerilog for the 1.5 µm library, `python3 ristretto.py OUT.sv 8 4 0 0 0 0 0` for FPGAs: no latches, clock gates, CAS delay or library cells), `execute.py` (the execute stage's control and write-back) with its units `decode.py`, `alu.py` (operands, logic, `Adder`, `Shifter`), `branch.py`, `pc_unit.py`, `mem_unit.py` (also the multiplier's registers), `csr_unit.py`, `regfile.py`; `fetch.py`, `bus_if.py`, `cells.py` (explicit library cells), `rt_types.py` |
++| `rtl/` | Silicon sources: `ristretto.py` (top, `python3 ristretto.py OUT.sv` generates SystemVerilog for the 1.5 µm library, `python3 ristretto.py OUT.sv 8 4 0 0 0 0 0 0` for FPGAs: no latches, clock gates, CAS delay, tri-state buses or library cells), `execute.py` (the execute stage's control and write-back) with its units `decode.py`, `alu.py` (operands, logic, `Adder`, `Shifter`), `branch.py`, `pc_unit.py`, `mem_unit.py` (also the multiplier's registers), `csr_unit.py`, `regfile.py`; `fetch.py`, `bus_if.py`, `cells.py` (explicit library cells), `rt_types.py` |
+ | `tb/` | test bench: `gen_system.py` (the Anachron FPGA system from `../espresso`'s system sources), `build_sim.sh` (Verilator), `elf2mef.py` (memory images), `run.py` (runs programs against the ISS, `--lockstep` compares every instruction), `reset_test.py` (resets injected in every bus state: glitch-freedom of the CAS gates, RAS/CAS/WE protocol) |
+ | `tests/` | `hello.s`, `system.s` (TASK mode, exceptions, protection), `gen_random.py` (random programs), `build_opt.sh` + `system.ld` (the C kernels of `brew/benchmarks/opt`) |
+ | `scripts/` | `run_tests.sh` (everything), `synth15.sh` (area and timing on the 1.5 µm library), `io_timing.sh` + `ristretto_io.sdc` (DRAM pin timing of a synthesized netlist), `check_strobes.py` (glitch-free structure of the DRAM strobes); `synth15.sh` runs both |
+diff --git a/rtl/ristretto/rtl/cells.py b/rtl/ristretto/rtl/cells.py
+index f10dd8e..9ce9382 100644
+--- a/rtl/ristretto/rtl/cells.py
++++ b/rtl/ristretto/rtl/cells.py
+@@ -4,6 +4,8 @@ Explicitly instantiated library cells.
+ ClockGate: a latch-based clock gate (gclk = clk & en, en sampled while clk is low), for registers that keep their
+ value unless enabled: it replaces the hold multiplexer in front of every flip-flop of the register. See below.
+ 
++TriBus: a one-hot multiplexer as a tri-state bus (tri-state inverters onto shared wires), for wide selections.
++
+ LatchEnable: the last gate of a latch enable, z = ~(clk | en_n), i.e. open (1) while the clock is low and en_n is 0.
+ It is a NOR2 of the 1.5 um library (pdk_15, vsclib `nr2v1x<drive>`, pins a, b, z) with the clock on one input:
+ while the clock is high it holds the enable at 0 whatever en_n does, so the latch can't open on a glitch of the
+@@ -163,6 +165,91 @@ class DramCas(GenericModule):
+                 f"endmodule\n")
+ 
+ 
++class TriBus(GenericModule):
++    """A one-hot multiplexer built as tri-state buses: q = d[i] for the one i whose sel[i] is 1.
++
++    d holds n sources of w bits (source i in bits i*w .. i*w+w-1). `groups` splits the sources into buses (lists of
++    source indices; default: one bus with all of them). Under `PDK15 every source bit drives its group's bus wire for
++    that output bit through a tri-state inverter (pdk_15's custom cell ivt1v0x05: 4 transistors, 4 tracks; e =
++    sel[i], en = ~sel[i], from a buffer and an inverter per source sized for the w enables), so a bus carries the
++    selected source inverted. With one group, a receiver inverter per bit (iv1v0x4) inverts it back; with several,
++    a NAND of the group buses (nd2v0x4 / nd3v0x2): every group must then have one source selected at all times, the
++    groups without the wanted source selecting a constant-0 source (an idle driver: it drives its bus to 1, the NAND's
++    neutral value). Splitting divides each bus's load, which is mostly the other drivers' drains (24.5 fF each), at
++    the cost of an idle driver per group and bit.
++
++    Against a tree of logic gates this saves most of a wide multiplexer's area (16 sources of 32 bits: one 4-track
++    cell per source bit, plus receivers and select drivers). Otherwise (simulation, FPGA) the plain one-hot selection,
++    the same function. Same wrapper scheme as LatchEnable. The select drivers and receivers are explicit cells:
++    synthesis doesn't see the bus's loads through the black-box tri-state cells, so it would neither size the drivers
++    nor keep a receiver (it merged the inverter into the logic behind it, fanning the bus out to many gates). The bus
++    wire is a load the netlist doesn't show: scripts/ristretto.sdc sets it (set_load) for STA.
++
++    Exactly one sel bit per group must be 1 whenever q is used, and at least one at all times: an undriven bus floats
++    (no keeper), which in silicon draws current through the receiver; while the selects settle, two drivers may fight
++    briefly (harmless for function, not for power, which isn't modelled)."""
++    def construct(self, n: int, w: int, groups=None):
++        self.n, self.w = n, w
++        self.groups = groups or [list(range(n))]
++        assert sorted(i for g in self.groups for i in g) == list(range(n)) and len(self.groups) <= 3
++        self.d = Input(Unsigned(n * w))
++        self.sel = Input(Unsigned(n))
++        self.q = Output(Unsigned(w))
++
++    def body(self):
++        # placeholder for Silicon's own simulation; generate() is what's used
++        acc = 0
++        for i in range(self.n):
++            acc = acc | Select(self.sel[i], 0, self.d[(i + 1) * self.w - 1:i * self.w])
++        self.q <<= acc
++
++    def generate(self, netlist, back_end):
++        name = netlist.get_module_class_name(self)
++        n, w, groups = self.n, self.w, self.groups
++        x = 4 if w > 24 else 2
++        lines = []
++        for g, members in enumerate(groups):
++            lines.append(f"\twire [{w - 1}:0] bus{g};            // {len(members)} tri-state inverters per bit\n")
++        lines.append(f"\tlogic [{n - 1}:0] sel_e, sel_n;\n")
++        lines.append("\tgenvar b;\n")
++        for g, members in enumerate(groups):
++            for i in members:
++                lines.append(f"\tbf1v0x{x} ue{i} (.a(sel[{i}]), .z(sel_e[{i}]));\n")
++                lines.append(f"\tiv1v0x{x} un{i} (.a(sel[{i}]), .z(sel_n[{i}]));\n")
++                lines.append(f"\tgenerate for (b = 0; b < {w}; b = b + 1) begin : s{i}\n"
++                             f"\t\tivt1v0x05 u (.a(d[{i} * {w} + b]), .e(sel_e[{i}]), .en(sel_n[{i}]), .z(bus{g}[b]));\n"
++                             f"\tend endgenerate\n")
++        if len(groups) == 1:
++            recv = "\t\tiv1v0x4 r (.a(bus0[b]), .z(q[b]));\n"
++        elif len(groups) == 2:
++            recv = "\t\tnd2v0x4 r (.a(bus0[b]), .b(bus1[b]), .z(q[b]));\n"
++        else:
++            recv = "\t\tnd3v0x2 r (.a(bus0[b]), .b(bus1[b]), .c(bus2[b]), .z(q[b]));\n"
++        lines.append(f"\tgenerate for (b = 0; b < {w}; b = b + 1) begin : rcv\n{recv}\tend endgenerate\n")
++        return (f"module {name} (\n"
++                f"\tinput logic [{n * w - 1}:0] d,\n"
++                f"\tinput logic [{n - 1}:0] sel,\n"
++                f"\toutput logic [{w - 1}:0] q\n"
++                f");\n"
++                f"`ifdef PDK15\n"
++                + "".join(lines) +
++                f"`else\n"
++                f"\talways_comb begin\n"
++                f"\t\tq = '0;\n"
++                f"\t\tfor (int i = 0; i < {n}; i++) if (sel[i]) q = q | d[i * {w} +: {w}];\n"
++                f"\tend\n"
++                f"`endif\n"
++                f"endmodule\n")
++
++
++def tri_bus(w, sources, sels, groups=None):
++    """q = sources[i] (w bits each) where sels[i] is 1, through a TriBus (one-hot per group; see there)."""
++    t = TriBus(n=len(sources), w=w, groups=groups)
++    t.d <<= concat(*reversed(sources))
++    t.sel <<= concat(*reversed(sels))
++    return t.q
++
++
+ class ClockEnable:
+     """One load enable shared by registers: `ce = ClockEnable(clk=clk, rst=rst, en=en, gating=gating)`, then `q <<= ce.reg(d)` for each
+     register that loads `d` in the cycles `en` is 1 and holds its value otherwise.
+diff --git a/rtl/ristretto/rtl/execute.py b/rtl/ristretto/rtl/execute.py
+index 7bb2867..cf01284 100644
+--- a/rtl/ristretto/rtl/execute.py
++++ b/rtl/ristretto/rtl/execute.py
+@@ -77,12 +77,13 @@ class Execute(GenericModule):
+     retire_wr_data = Output(Data)
+ 
+     def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True,
+-                  clock_gating: bool = True, load_latches: bool = True):
++                  clock_gating: bool = True, load_latches: bool = True, tristate: bool = True):
+         self.has_multiply = has_multiply
+         self.has_shift = has_shift
+         self.rf_latches = rf_latches
+         self.clock_gating = clock_gating
+         self.load_latches = load_latches
++        self.tristate = tristate
+ 
+     def body(self):
+         fd, fc, fb, fa = fields(self.w0)
+@@ -115,7 +116,7 @@ class Execute(GenericModule):
+         d = dc.dec
+ 
+         # ---- register file
+-        rf = RegFile(latches=self.rf_latches)
++        rf = RegFile(latches=self.rf_latches, tristate=self.tristate)
+         rf.ra_addr <<= d.ra_addr
+         rf.rb_addr <<= d.rb_addr
+         ra = rf.ra_data
+diff --git a/rtl/ristretto/rtl/fetch.py b/rtl/ristretto/rtl/fetch.py
+index 2d6b141..f41cb6c 100644
+--- a/rtl/ristretto/rtl/fetch.py
++++ b/rtl/ristretto/rtl/fetch.py
+@@ -18,10 +18,10 @@ out of the queue's first three entries (no instruction register).
+ """
+ try:
+     from .rt_types import *
+-    from .cells import latch_enable
++    from .cells import latch_enable, tri_bus
+ except ImportError:
+     from rt_types import *
+-    from cells import latch_enable
++    from cells import latch_enable, tri_bus
+ 
+ 
+ class Fetch(GenericModule):
+@@ -50,11 +50,12 @@ class Fetch(GenericModule):
+     count = Output(Unsigned(4))          # valid words in the queue (0 .. queue_words)
+     pop = Input(Unsigned(2))             # words the execute stage consumes this cycle
+ 
+-    def construct(self, queue_words: int = 8, min_burst: int = 4, latches: bool = True):
++    def construct(self, queue_words: int = 8, min_burst: int = 4, latches: bool = True, tristate: bool = True):
+         assert queue_words in (4, 8), "queue_words must be 4 or 8"
+         assert 1 <= min_burst <= queue_words
+         self.queue_words = queue_words
+         self.latches = latches
++        self.tristate = tristate      # the window's three 8-source multiplexers as tri-state buses (cells.TriBus)
+         self.min_burst = min_burst
+ 
+     def body(self):
+@@ -154,10 +155,21 @@ class Fetch(GenericModule):
+ 
+         def at(k):
+             return (rd_ptr + k)[pbits-1:0]
+-        self.w0 <<= Select(at(0), *words)
+-        self.w1 <<= Select(at(1), *words)
+-        self.w2 <<= Select(at(2), *words)
+-        self.av0 <<= Select(at(0), *avs)
+-        self.av1 <<= Select(at(1), *avs)
+-        self.av2 <<= Select(at(2), *avs)
++        if self.tristate:
++            # each window word with its AV flag (17 bits) from an n-source tri-state bus; the selects are a decode
++            # of rd_ptr (a flip-flop), so they settle early in the cycle
++            outs = []
++            for k in range(3):
++                q = tri_bus(17, [concat(avs[i], words[i]) for i in range(n)], [at(k) == i for i in range(n)])
++                outs.append((q[15:0], q[16]))
++            for (w, av), (q_w, q_av) in zip(((self.w0, self.av0), (self.w1, self.av1), (self.w2, self.av2)), outs):
++                w <<= q_w
++                av <<= q_av
++        else:
++            self.w0 <<= Select(at(0), *words)
++            self.w1 <<= Select(at(1), *words)
++            self.w2 <<= Select(at(2), *words)
++            self.av0 <<= Select(at(0), *avs)
++            self.av1 <<= Select(at(1), *avs)
++            self.av2 <<= Select(at(2), *avs)
+         self.count <<= count
+diff --git a/rtl/ristretto/rtl/regfile.py b/rtl/ristretto/rtl/regfile.py
+index d272e83..2e02e91 100644
+--- a/rtl/ristretto/rtl/regfile.py
++++ b/rtl/ristretto/rtl/regfile.py
+@@ -15,13 +15,22 @@ register being written in that cycle gets wr_data_r (bypass), so the write is in
+ file behaves as the flip-flop version does.
+ 
+ latches=False: 15 x 32 flip-flops with an enable each.
++
++tristate=True (with latches; the default): each read port is two tri-state buses (cells.TriBus) instead of a tree of
++logic gates, joined by a NAND per bit: bus A carries registers 0-7, bus B registers 8-14 and wr_data_r (the bypass),
++and each has an idle driver (a constant 0 source) selected while none of its own sources is, so both are always
++driven. Index 15 without a bypass selects both idle drivers and reads 0; a "register 15" write is returned through
++the bypass, as in the logic version. The idle selects come straight from the address (bit 3) and the bypass, early.
++Two half buses instead of one: each carries half the drains (the other drivers' outputs, 24.5 fF each), which
++dominate the load, so the bus is about twice as fast for 64 more cells per port. Under the 1.5 um flow these are
++1,152 tri-state inverters; otherwise the same selection in logic.
+ """
+ try:
+     from .rt_types import *
+-    from .cells import latch_enable
++    from .cells import latch_enable, tri_bus
+ except ImportError:
+     from rt_types import *
+-    from cells import latch_enable
++    from cells import latch_enable, tri_bus
+ 
+ 
+ class RegFile(GenericModule):
+@@ -37,8 +46,9 @@ class RegFile(GenericModule):
+     wr_addr = Input(RegAddr)
+     wr_data = Input(Data)
+ 
+-    def construct(self, latches: bool = True):
++    def construct(self, latches: bool = True, tristate: bool = True):
+         self.latches = latches
++        self.tristate = tristate and latches
+ 
+     def body(self):
+         regs = [Wire(Data) for _ in range(15)]
+@@ -66,6 +76,15 @@ class RegFile(GenericModule):
+             en = latch_enable(self.clk, wr_en_r & (wr_addr_r == i), drive=4)
+             regs[i] <<= HighLatch(wr_data_n, en, reset_port=0)   # no reset: registers are undefined after reset
+         def read(addr):
+-            return Select(wr_en_r & (wr_addr_r == addr), Select(addr, *regs, 0), wr_data_r)
++            bypass = wr_en_r & (wr_addr_r == addr)
++            if not self.tristate:
++                return Select(bypass, Select(addr, *regs, 0), wr_data_r)
++            hi = addr[3]
++            sels = ([(addr == i) & ~bypass for i in range(15)] +
++                    [bypass,                                     # 15: wr_data_r (bus B)
++                     hi | bypass,                                # 16: bus A idle
++                     (~hi | (addr == 15)) & ~bypass])            # 17: bus B idle
++            return tri_bus(32, regs + [wr_data_r, 0, 0], sels,
++                           groups=[list(range(8)) + [16], list(range(8, 16)) + [17]])
+         self.ra_data <<= read(self.ra_addr)
+         self.rb_data <<= read(self.rb_addr)
+diff --git a/rtl/ristretto/rtl/ristretto.py b/rtl/ristretto/rtl/ristretto.py
+index addacc6..6c3ed0a 100644
+--- a/rtl/ristretto/rtl/ristretto.py
++++ b/rtl/ristretto/rtl/ristretto.py
+@@ -6,7 +6,7 @@ BrewV1Top has Espresso's ports and parameters, so it drops into the same system
+ The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
+ 
+     python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
+-        [load_latches 0/1] [cas_delay N]   generate SystemVerilog (the last five 0 for FPGA builds)
++        [load_latches 0/1] [cas_delay N] [tristate 0/1]   generate SystemVerilog (the last six 0 for FPGA builds)
+ """
+ import sys
+ try:
+@@ -31,7 +31,7 @@ class BrewV1Top(GenericModule):
+ 
+     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
+                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
+-                  clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3):
++                  clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3, tristate: bool = True):
+         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
+         # DRAM pages
+         self.nram_base = nram_base
+@@ -44,7 +44,8 @@ class BrewV1Top(GenericModule):
+         self.clock_gating = clock_gating    # clock-gated load registers in the execute stage (cells.ClockEnable)
+         self.load_latches = load_latches    # load registers as latches where their timing allows (ClockEnable.latch)
+         self.cas_delay = cas_delay          # delay cells in front of the CAS pins' falling edges (cells.DramCas)
+-        # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False, cas_delay 0 (plain
++        self.tristate = tristate            # wide multiplexers as tri-state buses (cells.TriBus): register file, fetch window
++        # FPGA builds: rf_latches, queue_latches, clock_gating, load_latches and tristate all False, cas_delay 0 (plain
+         # flip-flops, no library cells)
+ 
+     def body(self):
+@@ -56,9 +57,10 @@ class BrewV1Top(GenericModule):
+         rst = Wire(logic)
+         rst <<= Reg(Reg(self.rst, reset_port=0), reset_port=0)
+         bus = BusIf(nram_base=self.nram_base, cas_delay=self.cas_delay)
+-        fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
++        fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches,
++                      tristate=self.tristate)
+         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
+-                     clock_gating=self.clock_gating, load_latches=self.load_latches)
++                     clock_gating=self.clock_gating, load_latches=self.load_latches, tristate=self.tristate)
+ 
+         self.dram <<= bus.dram
+         bus.fetch_req <<= fetch.bus_req
+@@ -136,4 +138,6 @@ if __name__ == "__main__":
+         kw["load_latches"] = args[6] != "0"
+     if len(args) > 7:
+         kw["cas_delay"] = int(args[7])
++    if len(args) > 8:
++        kw["tristate"] = args[8] != "0"
+     gen(args[0] if args else "ristretto.sv", **kw)
+diff --git a/rtl/ristretto/scripts/ristretto.sdc b/rtl/ristretto/scripts/ristretto.sdc
+index 6425b98..9bf63b5 100644
+--- a/rtl/ristretto/scripts/ristretto.sdc
++++ b/rtl/ristretto/scripts/ristretto.sdc
+@@ -11,3 +11,16 @@ foreach ristretto_l [all_registers -level_sensitive] {
+ }
+ set_multicycle_path 2 -setup -from $ristretto_data_latches
+ set_multicycle_path 1 -hold -from $ristretto_data_latches
++
++# Tri-state buses (cells.TriBus): the bus wire passes each of its n sources (tri-state inverters, ivt1v0x05), at one
++# cell row (57.6 um) apiece at 0.1 fF/um, so its wire capacitance is n x 5.76 fF (92 fF for a register-file read bus
++# of 16 sources), set in place of the wire-load model's estimate, which counts the bus as a net of one load. The
++# other drivers' drains are in the Liberty file (the tri-state output's capacitance, 24.5 fF each).
++array unset ristretto_bus_n
++foreach ristretto_c [get_cells -quiet -hierarchical -filter "ref_name == ivt1v0x05" *] {
++  set ristretto_net [get_full_name [get_nets -of_objects [get_pins [get_full_name $ristretto_c]/z]]]
++  if {[info exists ristretto_bus_n($ristretto_net)]} { incr ristretto_bus_n($ristretto_net) } else { set ristretto_bus_n($ristretto_net) 1 }
++}
++foreach ristretto_net [array names ristretto_bus_n] {
++  set_load [expr {$ristretto_bus_n($ristretto_net) * 0.00576}] [get_nets $ristretto_net]
++}
+diff --git a/rtl/ristretto/scripts/run_tests.sh b/rtl/ristretto/scripts/run_tests.sh
+index e00d554..53966ae 100755
+--- a/rtl/ristretto/scripts/run_tests.sh
++++ b/rtl/ristretto/scripts/run_tests.sh
+@@ -15,7 +15,7 @@ $R/tests/build_opt.sh $B/opt -O2
+ # (all three off: plain flip-flops, no library cells), each with its own generated RTL and simulator.
+ for V in asic fpga; do
+   if [ $V = asic ]; then SV=ristretto.sv; OBJ=obj-ristretto; ARGS=""; SUF=""
+-  else SV=ristretto-fpga.sv; OBJ=obj-ristretto-fpga; ARGS="8 4 0 0 0 0 0"; SUF="-fpga"; fi
++  else SV=ristretto-fpga.sv; OBJ=obj-ristretto-fpga; ARGS="8 4 0 0 0 0 0 0"; SUF="-fpga"; fi
+   (cd $B && python3 $R/rtl/ristretto.py $SV $ARGS > gen$SUF.log 2>&1)
+   $R/tb/build_sim.sh $B/$SV $B/$OBJ +define+RISTRETTO_TRACE
+   SIM="--sim $B/$OBJ/simv"

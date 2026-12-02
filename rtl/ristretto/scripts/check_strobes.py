@@ -2,7 +2,8 @@
 """check_strobes.py NETLIST LIB: check the edge-sensitive DRAM pins of a pdk_15 netlist (pdk_15/scripts/synth15.sh's
 netlist.v) for structures that can glitch.
 
-The DRAM acts on edges of RAS and CAS (and of WE while CAS is low: a late write), and non-DRAM devices on n_nren.
+The DRAM acts on edges of RAS and CAS (and of WE while CAS is low: a late write), non-DRAM devices on n_nren, and
+DMA peripherals and bus masters on n_dack, tc and bus_en (checked where the netlist drives them from logic).
 A pin is accepted if its logic cone is built only from flip-flop outputs and input ports (the clock), through cells
 whose function is unate in every input, and every source reaches the pin with one polarity on all its paths (no
 signal reconverges with opposite signs, which is what makes a gate network hazard-free when inputs change in one
@@ -15,6 +16,9 @@ sys.path.insert(0, K)
 import liberty
 
 PINS = ["dram_n_cas_0", "dram_n_cas_1", "dram_n_ras_a", "dram_n_ras_b", "dram_n_nren", "dram_n_we"]
+# the DMA handshake (with a DMA controller): peripherals act on n_dack, tc and bus_en (each a flip-flop); a netlist
+# without them (dma_channels 0: constants) skips them
+OPTIONAL_PINS = ["dram_n_dack[0]", "dram_n_dack[1]", "dram_n_dack[2]", "dram_n_dack[3]", "dram_tc", "dram_bus_en"]
 
 
 def parse_function(text):
@@ -129,11 +133,20 @@ def main():
             if o in pm:
                 drv[pm[o]] = (inst, typ, o, {i: pm[i] for i in ins if i in pm})
     assigns = {a.strip(): b.strip() for a, b in re.findall(r"assign\s+(\S+)\s*=\s*([^;]+);", net)}
+    for name, rhs in list(assigns.items()):    # a vector assigned a concatenation: one entry per bit
+        m = re.fullmatch(r"\{(.*)\}", rhs)
+        if m:
+            parts = [x.strip() for x in m.group(1).split(",")]
+            for k, part in enumerate(reversed(parts)):
+                assigns["%s[%d]" % (name, k)] = part
     unate_cache = {}
     bad = 0
-    for pin in PINS:
-        if not re.search(r"\b(output|input)\b[^;]*\b%s\b" % pin, net):
+    for pin in PINS + OPTIONAL_PINS:
+        base = pin.split("[")[0]
+        if not re.search(r"\b(output|input)\b[^;]*\b%s\b" % base, net):
             continue
+        if pin in OPTIONAL_PINS and re.fullmatch(r"\d*'[bh][01]+|[01]", assigns.get(pin, "")):
+            continue                   # a constant (no DMA controller)
         sources = {}               # leaf -> set of polarities
         problems = []
         seen = set()

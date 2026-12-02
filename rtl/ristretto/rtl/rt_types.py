@@ -46,6 +46,16 @@ class BusResponseIf(Interface):
     valid = logic
     data  = Half
 
+class DmaRequestIf(ReadyValid):
+    """A DMA transfer (or a bus-master grant) from the DMA controller to the bus interface: one 8-bit transfer per
+    accepted request ('ready' in the bus's idle state). For a bus-master channel 'valid' is the master's request
+    level: the bus stays released while it is up."""
+    addr           = Addr               # byte address, wait states in bits 31..28
+    read_not_write = logic              # 1: from memory (DRAM read cycle), 0: to memory (DRAM write cycle)
+    channel        = Unsigned(4)        # one-hot: the n_dack to assert
+    tc             = logic              # the channel's last transfer
+    is_master      = logic              # bus-master request: release the bus instead of a transfer
+
 class CsrPortIf(Interface):
     """CSR accesses for blocks outside the core (timer, DMA, event counters later): the core drives address,
     strobes and write data in the cycle of the access; a block that implements the address sets 'claimed' and

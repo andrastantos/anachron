@@ -2,7 +2,8 @@
 # run_tests.sh [SEEDS]: generate Ristretto, build the test bench (with the lockstep trace) and run every test:
 # tests/hello.s and tests/system.s in lockstep with the ISS, SEEDS random programs (default 48) in lockstep, and the
 # compiled kernels of brew/benchmarks/opt at -O2 (exit status and output against the ISS), and the reset injection
-# test of the DRAM strobes (tb/reset_test.py on two kernels), for both the 1.5 um configuration and the FPGA one
+# test of the DRAM strobes (tb/reset_test.py on two kernels), and the DMA controller and refresh test (tb/dma_test.py,
+# tests/dma.s, four seeds), for both the 1.5 um configuration and the FPGA one
 # (results/*-fpga.txt). Results in build/results/.
 set -e
 R=$(cd "$(dirname "$0")/.." && pwd); B=$R/build
@@ -26,7 +27,9 @@ for V in asic fpga; do
     > $B/results/opt$SUF.txt || true
   $R/tb/build_sim.sh $B/$SV $B/$OBJ-reset +define+RISTRETTO_RESET_TEST
   python3 $R/tb/reset_test.py --sim $B/$OBJ-reset/simv $B/opt/memops-O2.elf $B/opt/matmul-O2.elf > $B/results/reset$SUF.txt || true
-  for f in directed random opt reset; do echo "$V $f: $(grep -c '^PASS' $B/results/$f$SUF.txt) pass, $(grep -c '^FAIL' $B/results/$f$SUF.txt) fail"; done
+  $R/tb/build_sim.sh $B/$SV $B/$OBJ-dma +define+RISTRETTO_DMA_TEST
+  (for s in 1 2 3 4; do python3 $R/tb/dma_test.py --sim $B/$OBJ-dma/simv --seed $s; done) > $B/results/dma$SUF.txt || true
+  for f in directed random opt reset dma; do echo "$V $f: $(grep -c '^PASS' $B/results/$f$SUF.txt) pass, $(grep -c '^FAIL' $B/results/$f$SUF.txt) fail"; done
 done
 # the variants must run every program in the same number of cycles
 for f in directed random opt; do

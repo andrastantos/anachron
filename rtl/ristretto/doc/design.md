@@ -98,13 +98,14 @@ which still has 9.6 ns of slack at the slow corner).
 
 Pin-compatible with Espresso (`cpu_espresso/external_bus_timing.rst`, `memory.rst`; the waveforms in Espresso's
 `bus_if.py` docstring): DRAM page-mode bursts with both clock edges, two banks with the size and swap settings of
-`bus_if_cfg_reg`, RAS-only refresh from an 8-bit divider, non-DRAM cycles (8-bit, internal wait states from address
-bits 31..28 plus `n_wait`). Requesters in priority order: refresh, (DMA: port reserved), data, fetch.
+`bus_if_cfg_reg`, RAS-only refresh (see "Refresh"), non-DRAM cycles (8-bit, internal wait states from address bits
+31..28 plus `n_wait`), DMA cycles and bus-master grants (see "DMA"). Requesters in priority order: refresh, DMA,
+data, fetch (`cpu_espresso/uarch.rst`).
 
 The bus interface is the one part that follows Espresso's closely: the pin waveforms fix its behaviour, and it was
 written from those waveforms and from the edge choices in Espresso's `bus_if.py` (read as documentation), so its
-state machine has Espresso's structure without the DMA and external-master states. An independent design could
-save some of its area; not done yet.
+state machine has Espresso's structure; its DMA and external-master states are Ristretto's own (see "DMA"). An
+independent design could save some of its area; not done yet.
 
 **DRAM pin timing** (`scripts/ristretto_io.sdc`, `scripts/io_timing.sh SYNTH_DIR [LIB] [WIRE_LOAD]`, run by
 `synth15.sh`): the CAS pins carry the clock through gates, so they are generated clocks; read data is constrained from
@@ -164,10 +165,97 @@ with whatever was on the bus). Checked with resets injected in every bus state (
 edge (clean edges). The test system's DRAM model no longer resets its row latch (`rtl/espresso/fpga_system.py`;
 a DRAM chip has no reset).
 
+## DMA
+
+A DMA controller of up to four channels (`rtl/dma.py`, parameter `dma_channels`, default 4; 0 leaves it out, and
+the `drq` pins are ignored, `n_dack` and `tc` inactive). Written from Espresso's documentation
+(`cpu_espresso/dma.rst`, `csr_summary.rst`, `uarch.rst`, `external_bus_timing.rst`); Espresso's code (`cpu_dma.py`,
+`bus_if.py`) was read only where the documentation is silent or contradicts itself, as listed below.
+
+- **Transfers**: between a peripheral (selected by its `n_dack`; it drives or takes the data) and memory (the
+  controller generates the DRAM cycle and the address, never the data): I/O to memory (a DRAM write) or memory to
+  I/O (a DRAM read); I/O to I/O is a transfer whose memory side nobody uses. One byte per transfer, on the lane of
+  address bit 0 (code); the address counts up by one (code). A channel is active from the write of its address
+  register until its last transfer, the one at which address >= limit (documented as "accepting requests as long
+  as address <= limit"); that transfer asserts `tc` with `n_dack`, the channel goes inactive and, with its
+  interrupt enabled, sets its pending bit in `dma_int_stat` (write 1 to clear).
+- **Requests**: the `drq` pins, through two synchronizer flip-flops unless the channel's no-CDC bit is set (code),
+  and of the polarity its config selects. Single mode: one transfer per rising request edge, remembered until
+  served (code: edge-sensitive); burst mode: transfers as long as the request is up; bus-master mode: see below.
+- **Arbitration**: high-priority channels before low-priority ones, round robin within each group (documented);
+  among the requesters of the bus, refresh, DMA, data, fetch (documented), so a burst-mode channel whose request
+  stays up holds the CPU off the bus until its block is done.
+- **Bus cycle** (Ristretto's): a DRAM cycle with non-DRAM timing, one byte: `dma_first` (RAS falls; row address in
+  the first half, then the column), `dma_wait` (the wait states of address bits 31..28 minus one, then `n_wait`:
+  documented, "always used, even for DRAM"), `dma_last`. RAS, `n_dack` and `n_we` for the whole cycle; the data bus
+  isn't driven. CAS: for a read (memory to I/O) from `dma_wait` on, so the DRAM's data is on the bus well before the
+  peripheral takes it as `n_dack` rises; for a write (I/O to memory) only in `dma_last`, so the DRAM latches the
+  data when CAS falls after the wait states that gave the peripheral time to drive it. Espresso's CAS falls at the
+  start of the cycle for both, which its documentation marks as wrong for writes ("n_cas needs to be delayed until
+  data is ready on the data-bus"); Ristretto's write cycle is one cycle longer than its read cycle for that.
+- **Bus master** (a channel with `is_master`): its request is a bus request. The bus interface releases the bus
+  (state `external`: `bus_en` low, every strobe inactive, the data bus not driven, the channel's `n_dack` low) for as
+  long as the request stays up (documented); a grant isn't taken back when software deactivates the channel, only
+  when the master drops its request. Refresh waits meanwhile (up to three owed refreshes are kept).
+- **Interrupt**: the OR of the pending bits, ORed into the core's interrupt request (documented: "a CPU interrupt is
+  raised"; Espresso's controller has the output, but its top level doesn't connect it).
+- **Reset**: like a DRAM burst, a DMA cycle under reset runs to its end (RAS and a read's CAS without runt pulses), but
+  `n_dack` and `tc` drop at once (a peripheral mustn't be acknowledged under reset, nor by the random state after
+  power-on: found by the DMA test with some seeds), and a write's CAS doesn't fall (a RAS-only cycle). A bus-master
+  grant ends at reset (Espresso's too); the master must release the bus on the same reset.
+
+CSRs (SCHEDULER mode only), all reset to 0:
+
+| Address | Register | Access | |
+|---|---|---|---|
+| `0x0300 + 4i` | `dma_cha_i_addr` | R/W | current address (wait states in bits 31..28); writing it activates the channel |
+| `0x0301 + 4i` | `dma_cha_i_limit` | R/W | address of the last transfer |
+| `0x0302 + 4i` | `dma_cha_i_config` | R/W | 0 single, 1 read_not_write (from memory), 2 int_enable, 3 is_master, 4 high_priority, 5 req_polarity (1: active high), 6 req_no_cdc; writing it deactivates the channel |
+| `0x0303 + 4i` | `dma_cha_i_status` | R | 0 active, 1 req_pending, 2 int_pending |
+| `0x0310` | `dma_int_stat` | R/W1C | a pending bit per channel |
+
+Where the documentation was resolved (and what to fix there):
+- `dma.rst` lists the registers at `0x400_0c00 + 4k` (memory-mapped offsets from an older design);
+  `csr_summary.rst` has CSRs `0x0300` ... `0x0310`, Ristretto's (and Espresso's) scheme.
+- `dma.rst`'s config table lists bit 2 twice (int_enable and is_master); the code numbers them 2 and 3 and shifts
+  the rest: high_priority 4, polarity 5, no-CDC 6. Ristretto uses the code's numbering.
+- Polarity: `dma.rst` calls the bit `req_active_low` (set: active low; reset 0: active high, as `pinout.rst`'s
+  "active high DMA request" says); the code calls it `req_polarity`, 1 = active high, so its reset value 0 means
+  active low. Ristretto follows the code (software written for Espresso works unchanged); the documentation needs
+  the fix.
+- Espresso reads the config register back in another bit order and without int_enable; Ristretto reads it back as
+  written ("R/W").
+- Deactivation: not documented. Ristretto: a config write deactivates a channel (the documented programming order
+  is config, limit, address), which also stops a bus-master channel.
+
+**Tested** by `tb/dma_test.py` (in `run_tests.sh`, both configurations, four seeds of random power-on state):
+`tests/dma.s` drives all four channels against test-bench devices (`tb/gen_system.py`, under
+`RISTRETTO_DMA_TEST`): single-mode I/O to memory with its interrupt waking `woi`, burst memory to I/O with an active
+low, synchronous request and two internal wait states, two channels at once (round robin), high against low
+priority, external wait states from a device (`n_wait`), CSR read-back, and a bus master that takes the bus every
+3,000 cycles for 30, checking every cycle that the core has let go. The script checks the program's result, the
+data every device received, `tc` (on each block's last transfer only), the transfer lengths, the arbitration order,
+the grants, and the refresh rate. The instruction-set simulator doesn't model DMA, so the program runs without the
+lockstep comparison. The test system ties `n_wait` to 0 when no device is selected, as in a DMA cycle; the bench
+models a pull-up there (with Espresso's DMA cycles, which also use `n_wait`, the system would hang the same way).
+
+## Refresh
+
+The refresh generator (`rtl/refresh.py`, parameter `refresh`, default on; without it the bus interface never
+refreshes): a timer counts `bus_if_cfg_reg` bits 7..0 cycles (reset value 0x80: every 128 cycles, as
+`cpu_espresso/uarch.rst` gives it; 0 means 256), and every period another refresh is owed; the bus interface serves
+owed refreshes as RAS-only cycles on both banks at the highest priority, between its other cycles, and the 11-bit row
+counter moves on after each (wrapping after 2047, documented). Up to three owed refreshes are kept, so a long
+bus-master grant or burst doesn't lose any. `refresh_disable` (bit 8) stops the requests. Reading bits 7..0 returns
+the divider as written (the previous implementation, inside `bus_if.py`, returned the running count and refreshed
+every 129 cycles; benchmark cycle counts moved slightly with the exact period). The DMA test checks the rate: one
+refresh per 128 cycles within 2%.
+
 ## CSRs and system
 
 `csr_ecause`, `csr_eaddr`, the four protection registers, `bus_if_cfg_reg`, `csr_mach_arch`, `csr_capability`.
-An extension port (address, strobes, data, "claimed") for the timer, DMA and event counters later. `n_int` is
+An extension port (address, strobes, data, "claimed"): the DMA controller's CSRs (see "DMA"); a timer or
+event counters would attach there too (not implemented). `n_int` is
 synchronized with two flip-flops, and so is the reset: every register resets synchronously, so `rst` must meet
 setup and hold like data and reach all registers in the same cycle; the two flip-flops (without reset) delay its
 assertion and release by two cycles, and everything else resets from their output (`trace_rst` for test benches).
@@ -204,6 +292,40 @@ latches (`*u_latch`), whose output must settle at the gate's AND within the low 
 `nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
 `queue_latches`, `clock_gating`, `load_latches` (the 1.5 µm structures: latch register file, latch fetch queue,
 clock-gated registers, latch load registers; all default on), `cas_delay` (delay cells before the CAS pins'
-falling edges, default 3). FPGA builds turn all five off (`ristretto.py OUT.sv 8 4 0 0 0 0 0`): plain flip-flops on
+falling edges, default 3), `dma_channels` (DMA controller, 0-4, default 4), `refresh` (refresh generator, default on;
+CLI arguments 9 and 10, independent of the build target). FPGA builds turn the five 1.5 µm structures off
+(`ristretto.py OUT.sv 8 4 0 0 0 0 0`): plain flip-flops on
 one clock, no library cells. `scripts/run_tests.sh` tests both configurations and checks that they run every program
 in the same number of cycles.
+
+## Tried and not kept
+
+**Tri-state multiplexers** (2026-12-01). The wide multiplexers as tri-state buses: every source bit drives a shared
+wire through pdk_15's custom tri-state inverter `ivt1v0x05` (4 transistors, 4 tracks; kept in pdk_15), the selects
+one-hot. The code is in `doc/experiments/tristate-muxes.diff.txt` (applies to the tree it was reverted to, anachron
+`2024330`; `git apply`): `cells.TriBus` (n sources × w bits, optional groups joined by a NAND), a `tristate`
+parameter (9th CLI argument), the register file's read ports, the fetch window, and the bus wire load in
+`scripts/ristretto.sdc`.
+
+- Where: the register file's two read ports (16 sources × 32 bits; as two half buses of 8 registers plus an idle
+  constant-0 driver each, joined by a NAND per bit, index 15 = both idle) and the fetch window (3 × 8 sources × 17
+  bits). Not the write-back multiplexer (on the critical path, priority selection to rebuild as one-hot) or the CSR
+  read multiplexer (narrow, uneven sources: ~0.1 mm² at best).
+- Area: core 21.68 → 20.70 mm², 68,687 → 64,920 transistors typical; 22.26 → 21.35 mm², 69,843 → 65,855 slow (1,560
+  tri-state cells). Per module: register file 6.36 → 4.67 mm²; the fetch window 0.32 mm² in the flat synthesis (0.05
+  per module).
+- Timing (setup slack at flip-flops, 125 ns): typical improved slightly (large wire load +29.7 → +30.9 ns), the slow
+  corner didn't close: medium +23.5 → +3.4 ns, **large +15.0 → -7.2 ns**. Register file only: -2.9 ns (one 16-source
+  bus per port) and -10.8 ns (two half buses); the spread is mapping noise. The path: fetch window -> decode ->
+  register read bus (8-11 ns at the slow corner) -> the 32-bit adder, which ABC mapped as a ripple chain of
+  minimum-size NOR/inverter pairs (~60 ns): it sees the logic after a black-box bus cell as a new, short path and
+  doesn't speed it up. A structurally fast adder (carry-select) would be needed to keep the buses.
+- Lessons: (1) synthesis can't see loads through black-box cells, so a bus's select drivers and its receiver must be
+  explicit, sized cells (minimum-size select inverters and a receiver merged into the logic behind it gave a 26 ns
+  bus); (2) a bus's load is mostly the other drivers' drains (24.5 fF each, now the cell's output capacitance in
+  Liberty): a 16-source bus was 0.70 pF / 6.7 ns slow, a half bus 0.4 pF / 3.6 ns; (3) STA times a tri-state cell's
+  disable arc as an arrival on the bus, so it must measure when the cell lets go, not a pull resistor's RC (the first
+  characterization gave 13.6 ns); (4) the pdk_15 flow ignores ABC's delay target (no `{D}` in its script; with one,
+  the netlists didn't change either), so a tighter target is no remedy.
+- Checked: each bus against the logic version gate by gate in iverilog (a model of the cell; random data and selects;
+  never undriven or contended); the full test suite passed in both configurations with unchanged cycle counts.

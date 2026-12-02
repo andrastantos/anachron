@@ -9,12 +9,21 @@ Pin behaviour is the Anachron bus (anachron/docs/cpu_espresso/external_bus_timin
   byte with n_cas_1 in the second half. A burst ends when the requester drops 'valid'; then one precharge cycle.
 * Non-DRAM (bits 27..26 == nram_base): no bursts; 8-bit transfers (a 16-bit request becomes two), n_nren qualifies
   the cycle, at least one wait state: (address bits 31..28) - 1 internal ones, then n_wait.
-* Refresh: RAS-only cycles on both banks, requested by an 8-bit divider (bus_if_cfg_reg.refresh_counter, default
-  0x80), with an 11-bit row counter; bus_if_cfg_reg.refresh_disable turns it off.
+* Refresh (with the refresh generator, refresh.py): RAS-only cycles on both banks, every bus_if_cfg_reg.
+  refresh_counter cycles (default 0x80), with an 11-bit row counter; bus_if_cfg_reg.refresh_disable turns it off.
 
-Requesters are served in priority order refresh, data, fetch; arbitration happens in the idle state only, and the
-winner keeps the bus until its burst ends. Read data comes back on the owner's response port in the cycle after the
-beat's column cycle, from the middle of that cycle (a falling-edge register). DMA (and external bus masters) are not implemented: n_dack and tc are inactive.
+* DMA (with a DMA controller, dma.py): one 8-bit transfer per request, as a DRAM cycle with non-DRAM timing that
+  asserts the channel's n_dack and leaves the data bus to the peripheral (dma_first, dma_wait for the wait states of
+  address bits 31..28 and n_wait, dma_last). RAS, n_dack and n_we for the whole cycle; CAS (on the lane of address
+  bit 0) from dma_wait on for a read (memory to I/O: the DRAM drives the data, the peripheral takes it when n_dack
+  rises), only in dma_last for a write (I/O to memory: the DRAM latches the peripheral's data when CAS falls, after
+  the wait states that gave the peripheral time to drive it). tc with n_dack on a channel's last transfer.
+* Bus master (a DMA channel in master mode): the bus is released (bus_en low, every strobe inactive, the data bus not
+  driven) with the channel's n_dack low, for as long as the request stays up.
+
+Requesters are served in priority order refresh, DMA, data, fetch; arbitration happens in the idle state only, and
+the winner keeps the bus until its burst (or bus-master grant) ends. Read data comes back on the owner's response
+port in the cycle after the beat's column cycle, from the middle of that cycle (a falling-edge register).
 
 bus_if_cfg_reg (CSR 0x0200): bits 7..0 refresh divider, 8 refresh disable, 10..9 DRAM bank size (0: 128k, 1: 512k,
 2: 2M, 3: 8M per bank: the bank select is word-address bit 16, 18, 20 or 22), 11 bank swap, 12 single bank (both
@@ -23,9 +32,11 @@ n_ras signals select the same bank).
 try:
     from .rt_types import *
     from .cells import DramCas
+    from .refresh import Refresh
 except ImportError:
     from rt_types import *
     from cells import DramCas
+    from refresh import Refresh
 
 
 class BusIf(GenericModule):
@@ -36,6 +47,8 @@ class BusIf(GenericModule):
     data_rsp = Output(BusResponseIf)
     fetch_req = Input(BusRequestIf)
     fetch_rsp = Output(BusResponseIf)
+    dma_req = Input(DmaRequestIf)        # tie valid to 0 without a DMA controller
+    master_grant = Output(logic)         # the bus is released to a bus master
 
     # bus_if_cfg_reg
     cfg_write = Input(logic)
@@ -44,8 +57,9 @@ class BusIf(GenericModule):
 
     dram = Output(ExternalBusIf)
 
-    def construct(self, nram_base: int = 0, cas_delay: int = 3):
+    def construct(self, nram_base: int = 0, cas_delay: int = 3, refresh: bool = True):
         self.nram_base = nram_base
+        self.refresh = refresh            # with the refresh generator (refresh.py); without it no refresh cycles
         # cas_delay: delay cells in front of the CAS pins' falling edges (cells.DramCas: explicit cells, the column
         # address and write data set up before CAS falls); 0: the plain function, no library cells (FPGA builds)
         self.cas_delay = cas_delay
@@ -58,17 +72,19 @@ class BusIf(GenericModule):
         bank_swap = Reg(self.cfg_wdata[11], clock_en=self.cfg_write)
         single_bank = Reg(self.cfg_wdata[12], clock_en=self.cfg_write)
 
-        # ---- refresh request generator
-        refresh_cnt = Wire(Unsigned(8))
-        refresh_req = Wire(logic)
+        # ---- refresh requests (refresh.py)
         refresh_done = Wire(logic)
-        refresh_due = (refresh_cnt == 0) & ~refresh_disable
-        refresh_req <<= Reg(Select(refresh_due, Select(refresh_done, refresh_req, 0), 1))
-        refresh_cnt <<= Reg(Select(refresh_cnt == 0,
-                                   Select(refresh_req, (refresh_cnt - 1)[7:0], refresh_cnt),
-                                   refresh_divider))
-        refresh_row = Wire(Unsigned(11))
-        refresh_row <<= Reg(Select(refresh_done, refresh_row, (refresh_row + 1)[10:0]))
+        if self.refresh:
+            rgen = Refresh()
+            rgen.divider <<= refresh_divider
+            rgen.off <<= refresh_disable
+            rgen.done <<= refresh_done
+            refresh_req = rgen.req
+            refresh_row = rgen.row
+        else:
+            refresh_req = 0
+            refresh_row = 0
+        refresh_cnt = refresh_divider          # read back in bus_if_cfg_reg bits 7..0
         self.cfg_rdata <<= concat("19'b0", single_bank, bank_swap, bank_size, refresh_disable, refresh_cnt)
 
         # ---- state machine
@@ -84,6 +100,10 @@ class BusIf(GenericModule):
             nr_dual_wait = 8
             nr_last = 9
             refresh = 10
+            dma_first = 11      # DMA: RAS, n_dack (row address in the first half, then the column)
+            dma_wait = 12       # DMA: wait states (address bits 31..28 minus one, then n_wait)
+            dma_last = 13       # DMA: the last cycle (CAS for a write to memory)
+            external = 14       # bus released to a bus master
 
         # Reset in a DRAM burst (first, middle) ends it the way a dropped request does: the request is masked, the
         # beat in flight completes (RAS, WE, column address and write data unchanged under its CAS pulses), then
@@ -102,40 +122,46 @@ class BusIf(GenericModule):
         state <<= fsm.state
         next_state <<= fsm.next_state
         idle = state == BusState.idle
-        brst <<= self.rst & (state != BusState.first) & (state != BusState.middle)
+        dma_cycle = (state == BusState.dma_first) | (state == BusState.dma_wait) | (state == BusState.dma_last)
+        brst <<= self.rst & (state != BusState.first) & (state != BusState.middle) & ~dma_cycle
         drst <<= self.rst & idle
 
-        # owner: 0 fetch, 1 data, 2 refresh (chosen in idle, held until the bus is idle again)
-        owner_comb = SelectFirst(refresh_req, 2, self.data_req.valid, 1, default_port=0)
+        # owner: 0 fetch, 1 data, 2 refresh, 3 DMA (chosen in idle, held until the bus is idle again)
+        owner_comb = SelectFirst(refresh_req, 2, self.dma_req.valid, 3, self.data_req.valid, 1, default_port=0)
         owner = Wire(Unsigned(2))
         owner <<= Select(idle, Reg(owner_comb, clock_en=idle, reset_port=brst), owner_comb)
         is_fetch = owner == 0
         is_data = owner == 1
         is_refresh = owner == 2
+        is_dma = owner == 3
+        dma_master = is_dma & self.dma_req.is_master
 
-        req_valid = Select(owner, self.fetch_req.valid, self.data_req.valid, 1) & ~self.rst
-        req_addr = Select(owner, self.fetch_req.addr, self.data_req.addr, 0)
-        req_rnw = Select(owner, self.fetch_req.read_not_write, self.data_req.read_not_write, 1)
-        req_byte_en = Select(owner, self.fetch_req.byte_en, self.data_req.byte_en, 0)
-        req_data = Select(owner, self.fetch_req.data, self.data_req.data, 0)
+        req_valid = Select(owner, self.fetch_req.valid, self.data_req.valid, 1, self.dma_req.valid) & ~self.rst
+        req_addr = Select(owner, self.fetch_req.addr, self.data_req.addr, 0, self.dma_req.addr[31:1])
+        req_rnw = Select(owner, self.fetch_req.read_not_write, self.data_req.read_not_write, 1, self.dma_req.read_not_write)
+        dma_lane = concat(self.dma_req.addr[0], ~self.dma_req.addr[0])
+        req_byte_en = Select(owner, self.fetch_req.byte_en, self.data_req.byte_en, 0, dma_lane)
+        req_data = Select(owner, self.fetch_req.data, self.data_req.data, 0, 0)
 
         accept = Wire(logic)
         accept_states = idle | (state == BusState.first) | (state == BusState.middle)
         self.fetch_req.ready <<= accept_states & is_fetch
         self.data_req.ready <<= accept_states & is_data
+        self.dma_req.ready <<= idle & is_dma
         start = idle & req_valid
         accept <<= req_valid & accept_states & ~is_refresh
         refresh_done <<= state == BusState.refresh
 
-        req_nram = (req_addr[26:25] == self.nram_base) & ~is_refresh
-        req_dram = ~req_nram & ~is_refresh
-        dram_muxing = Select(start, Reg(req_dram, clock_en=start, reset_port=brst), req_dram)
+        req_nram = (req_addr[26:25] == self.nram_base) & ~is_refresh & ~is_dma
+        req_dram = ~req_nram & ~is_refresh & ~is_dma          # DMA cycles have their own states, with DRAM addressing
+        req_dma = is_dma & ~self.dma_req.is_master
+        dram_muxing = Select(start, Reg(req_dram | req_dma, clock_en=start, reset_port=brst), req_dram | req_dma)
 
         # wait states: address bits 31..28 minus one (0 -> 15)
         req_ws = (req_addr[30:27] - 1)[3:0]
         ws_store = Reg(req_ws, clock_en=start, reset_port=brst)
         ws = Wire(Unsigned(4))
-        waiting_state = (state == BusState.nr_wait) | (state == BusState.nr_dual_wait)
+        waiting_state = (state == BusState.nr_wait) | (state == BusState.nr_dual_wait) | (state == BusState.dma_wait)
         ws <<= Reg(Select(start,
                           Select(ws == 0,
                                  (ws - waiting_state)[3:0],
@@ -150,6 +176,14 @@ class BusIf(GenericModule):
         fsm.add_transition(BusState.idle, req_valid & is_refresh, BusState.refresh)
         fsm.add_transition(BusState.idle, req_valid & req_nram, BusState.nr_first)
         fsm.add_transition(BusState.idle, req_valid & req_dram, BusState.first)
+        fsm.add_transition(BusState.idle, req_valid & req_dma, BusState.dma_first)
+        fsm.add_transition(BusState.idle, req_valid & dma_master, BusState.external)
+        fsm.add_transition(BusState.dma_first, 1, BusState.dma_wait)
+        fsm.add_transition(BusState.dma_wait, waiting, BusState.dma_wait)
+        fsm.add_transition(BusState.dma_wait, ~waiting, BusState.dma_last)
+        fsm.add_transition(BusState.dma_last, 1, BusState.idle)
+        fsm.add_transition(BusState.external, self.dma_req.valid & self.dma_req.is_master, BusState.external)
+        fsm.add_transition(BusState.external, ~(self.dma_req.valid & self.dma_req.is_master), BusState.idle)
         fsm.add_transition(BusState.first, ~req_valid, BusState.precharge)
         fsm.add_transition(BusState.first, req_valid, BusState.middle)
         fsm.add_transition(BusState.middle, ~req_valid, BusState.precharge)
@@ -181,14 +215,15 @@ class BusIf(GenericModule):
         rnw = Wire(logic)
         rnw <<= Reg(req_rnw, clock_en=start, reset_port=drst, reset_value_port=1)
         drive_data = Wire(logic)
-        drive_data <<= Reg(~req_rnw, clock_en=start, reset_port=drst)
+        drive_data <<= Reg(~req_rnw & ~is_dma, clock_en=start, reset_port=drst)     # DMA: the peripheral's data
         byte_en = Wire(Unsigned(2))
         byte_en <<= Select(accept, Reg(req_byte_en, clock_en=accept, reset_port=drst), req_byte_en)
         wdata = Wire(Half)
         wdata <<= Reg(Select(req_byte_en[0], concat(req_data[7:0], req_data[7:0]), req_data), clock_en=accept, reset_port=drst)
 
         # ---- control pins, registered (glitch-free)
-        ras_active = (next_state == BusState.first) | (next_state == BusState.middle) | (next_state == BusState.precharge)
+        ras_active = ((next_state == BusState.first) | (next_state == BusState.middle) | (next_state == BusState.precharge) |
+                      (next_state == BusState.dma_first) | (next_state == BusState.dma_wait) | (next_state == BusState.dma_last))
         ras_a = Reg((ras_active & ((bank == bank_swap) | (~bank_swap & single_bank))) | (next_state == BusState.refresh), reset_port=brst)
         ras_b = Reg((ras_active & ((bank != bank_swap) | (bank_swap & single_bank))) | (next_state == BusState.refresh), reset_port=brst)
         n_nren = Wire(logic)
@@ -196,15 +231,24 @@ class BusIf(GenericModule):
                        (next_state != BusState.nr_dual_first) & (next_state != BusState.nr_dual_wait), reset_value_port=1)
         nr_cas = ((state == BusState.nr_dual_first) | (state == BusState.nr_first) |
                   (waiting & ((state == BusState.nr_dual_wait) | (state == BusState.nr_wait))))
-        nr_cas_0 = nr_cas & (~nr_16bit | (state == BusState.nr_first) | (state == BusState.nr_wait))
-        nr_cas_1 = nr_cas & (~nr_16bit | (state == BusState.nr_dual_first) | (state == BusState.nr_dual_wait))
+        # DMA: CAS in the next cycle (registered below): a read from dma_wait on (after dma_first and each dma_wait
+        # cycle), a write in dma_last only (after the last dma_wait cycle). From the current state, the wait count and
+        # n_wait, not from next_state, which depends on the requests (the memory unit's comes late, and nr_cas_1 feeds
+        # the falling-edge data_out_low: a half-cycle path). Under reset a write's CAS doesn't fall (the peripheral no
+        # longer drives the data): a RAS-only cycle instead
+        dma_cas = Select(rnw, (state == BusState.dma_wait) & ~waiting & ~self.rst,
+                         (state == BusState.dma_first) | (state == BusState.dma_wait))
+        nr_cas_0 = (nr_cas & (~nr_16bit | (state == BusState.nr_first) | (state == BusState.nr_wait))) | dma_cas
+        nr_cas_1 = (nr_cas & (~nr_16bit | (state == BusState.nr_dual_first) | (state == BusState.nr_dual_wait))) | dma_cas
         nr_n_cas_0 = Wire(logic)
         nr_n_cas_0 <<= Reg(~nr_cas_0 | ~byte_en[0], reset_value_port=1)
         nr_n_cas_1 = Wire(logic)
         nr_n_cas_1 <<= Reg(~nr_cas_1 | ~byte_en[1], reset_value_port=1)
         no_col = ((next_state == BusState.idle) | (next_state == BusState.precharge) | (next_state == BusState.nr_first) |
                   (next_state == BusState.nr_wait) | (next_state == BusState.nr_dual) | (next_state == BusState.nr_dual_first) |
-                  (next_state == BusState.nr_dual_wait) | (next_state == BusState.nr_last) | (next_state == BusState.refresh))
+                  (next_state == BusState.nr_dual_wait) | (next_state == BusState.nr_last) | (next_state == BusState.refresh) |
+                  (next_state == BusState.dma_first) | (next_state == BusState.dma_wait) | (next_state == BusState.dma_last) |
+                  (next_state == BusState.external))
         win_a_0 = Wire(logic)
         win_a_0 <<= Reg(~byte_en[0] | no_col, reset_value_port=1, reset_port=brst)
         win_a_1 = Wire(logic)
@@ -236,7 +280,7 @@ class BusIf(GenericModule):
             self.dram.n_cas_1 <<= (win_b_1 | win_c_1 | ~self.clk) & nr_n_cas_1
         col_neg = NegReg(col, reset_port=drst)
         row_phase = ((state == BusState.first) | (state == BusState.nr_first) | (state == BusState.nr_dual_first) |
-                     (state == BusState.refresh)) & self.clk
+                     (state == BusState.refresh) | (state == BusState.dma_first)) & self.clk
         self.dram.addr <<= Select(row_phase, col_neg, row)
         self.dram.n_we <<= rnw
         self.dram.data_out_en <<= drive_data
@@ -254,9 +298,18 @@ class BusIf(GenericModule):
         self.dram.data_out <<= Select(self.clk, data_out_low, data_out_high)
 
         self.dram.n_nren <<= n_nren
-        self.dram.n_dack <<= 0xf
-        self.dram.tc <<= 0
-        self.dram.bus_en <<= 1
+        # DMA handshake pins, registered (glitch-free): n_dack and tc for the cycles of a DMA transfer (tc on a
+        # channel's last one) or a bus-master grant; bus_en low while the bus is released. n_dack and tc reset at once
+        # (rst, not brst): a DMA cycle that completes under reset (its RAS and a read's CAS run on, see brst) must not
+        # acknowledge a peripheral, nor must the random state after power-on
+        dack_next = ((next_state == BusState.dma_first) | (next_state == BusState.dma_wait) |
+                     (next_state == BusState.dma_last) | (next_state == BusState.external))
+        dma_ch = Select(start, Reg(self.dma_req.channel, clock_en=start), self.dma_req.channel)
+        dma_tc = Select(start, Reg(self.dma_req.tc & req_dma, clock_en=start), self.dma_req.tc & req_dma)
+        self.dram.n_dack <<= Reg(~Select(dack_next, 0, dma_ch), reset_value_port=0xf)
+        self.dram.tc <<= Reg(dack_next & dma_tc)
+        self.dram.bus_en <<= Reg(next_state != BusState.external, reset_value_port=1)
+        self.master_grant <<= state == BusState.external
 
         # ---- read data
         read_beat = ((state == BusState.first) | (state == BusState.middle) |

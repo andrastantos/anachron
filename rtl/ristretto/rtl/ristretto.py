@@ -6,7 +6,8 @@ BrewV1Top has Espresso's ports and parameters, so it drops into the same system 
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 
     python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
-        [load_latches 0/1] [cas_delay N]   generate SystemVerilog (the last five 0 for FPGA builds)
+        [load_latches 0/1] [cas_delay N] [dma_channels N] [refresh 0/1]   generate SystemVerilog (load_latches
+        to cas_delay 0 for FPGA builds; dma_channels 0 leaves the DMA controller out, refresh 0 the refresh generator)
 """
 import sys
 try:
@@ -14,11 +15,13 @@ try:
     from .bus_if import BusIf
     from .fetch import Fetch
     from .execute import Execute
+    from .dma import Dma
 except ImportError:
     from rt_types import *
     from bus_if import BusIf
     from fetch import Fetch
     from execute import Execute
+    from dma import Dma
 
 
 class BrewV1Top(GenericModule):
@@ -26,12 +29,13 @@ class BrewV1Top(GenericModule):
     rst = RstPort()
 
     dram = Output(ExternalBusIf)
-    drq = Input(Unsigned(4))             # DMA requests: no DMA controller yet, ignored
+    drq = Input(Unsigned(4))             # DMA requests (ignored without the DMA controller)
     n_int = Input(logic)
 
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
-                  clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3):
+                  clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3,
+                  dma_channels: int = 4, refresh: bool = True):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -44,6 +48,8 @@ class BrewV1Top(GenericModule):
         self.clock_gating = clock_gating    # clock-gated load registers in the execute stage (cells.ClockEnable)
         self.load_latches = load_latches    # load registers as latches where their timing allows (ClockEnable.latch)
         self.cas_delay = cas_delay          # delay cells in front of the CAS pins' falling edges (cells.DramCas)
+        self.dma_channels = dma_channels    # DMA controller channels (dma.py), 0: no DMA controller
+        self.refresh = refresh              # DRAM refresh generator (refresh.py)
         # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False, cas_delay 0 (plain
         # flip-flops, no library cells)
 
@@ -55,7 +61,7 @@ class BrewV1Top(GenericModule):
         # enclosing body's locals before its ports).
         rst = Wire(logic)
         rst <<= Reg(Reg(self.rst, reset_port=0), reset_port=0)
-        bus = BusIf(nram_base=self.nram_base, cas_delay=self.cas_delay)
+        bus = BusIf(nram_base=self.nram_base, cas_delay=self.cas_delay, refresh=self.refresh)
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
                      clock_gating=self.clock_gating, load_latches=self.load_latches)
@@ -84,15 +90,30 @@ class BrewV1Top(GenericModule):
         ex.count <<= fetch.count
         fetch.pop <<= ex.pop
 
-        # extension CSR port: nothing attached yet
+        # extension CSR port: the DMA controller, if any
         csr_ext = Wire(CsrPortIf)
         csr_ext <<= ex.csr_ext
-        csr_ext.rdata <<= 0
-        csr_ext.claimed <<= 0
-
         # n_int: level-sensitive, active low; two synchronizer flip-flops
         int_sync = Reg(Reg(~self.n_int))
-        ex.int_req <<= int_sync
+        if self.dma_channels:
+            dma = Dma(channels=self.dma_channels, clock_gating=self.clock_gating)
+            dma.drq <<= self.drq
+            dma.csr <<= csr_ext
+            bus.dma_req <<= dma.bus_req
+            dma.master_grant <<= bus.master_grant
+            ex.int_req <<= int_sync | dma.interrupt     # a finished channel with its interrupt enabled
+        else:
+            csr_ext.rdata <<= 0
+            csr_ext.claimed <<= 0
+            dma_off = Wire(DmaRequestIf)
+            dma_off.valid <<= 0
+            dma_off.addr <<= 0
+            dma_off.read_not_write <<= 0
+            dma_off.channel <<= 0
+            dma_off.tc <<= 0
+            dma_off.is_master <<= 0
+            bus.dma_req <<= dma_off
+            ex.int_req <<= int_sync
 
         self.trace_retire = Wire(logic)
         self.trace_rst = Wire(logic)             # the synchronized reset
@@ -136,4 +157,8 @@ if __name__ == "__main__":
         kw["load_latches"] = args[6] != "0"
     if len(args) > 7:
         kw["cas_delay"] = int(args[7])
+    if len(args) > 8:
+        kw["dma_channels"] = int(args[8])
+    if len(args) > 9:
+        kw["refresh"] = args[9] != "0"
     gen(args[0] if args else "ristretto.sv", **kw)

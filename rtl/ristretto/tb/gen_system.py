@@ -26,7 +26,99 @@ print(g.generate_system("fpga_system.sv", rom_content=str(init / "rom.mef"), dra
 print(g.generate_uart("apb_uart.sv"))
 print(g.generate_gpio("apb_gpio.sv"))
 fa = espresso / "anacron_fpga"
-shutil.copy(fa / "fpga_top.sv", out / "fpga_top.sv")
+# fpga_top.sv, with DMA test devices under RISTRETTO_DMA_TEST (tb/dma_test.py, tests/dma.s): the system ties drq to 0
+# and has no DMA peripherals. One device per channel, each logging into dma_log.txt:
+#   0: I/O to memory, single mode: a 2-cycle request pulse every 40 cycles (active high, asynchronous); drives
+#      0x40, 0x41, ... onto the data bus (into the DRAM's data input) during its n_dack cycles
+#   1: memory to I/O, burst: requests continuously, active low (pin low), synchronous; takes the DRAM's output at the
+#      end of each n_dack cycle
+#   2: I/O to memory, burst: requests continuously, active high; drives 0xa0, 0xa1, ...; holds n_wait low for the
+#      first 3 cycles of each transfer (the test system's n_wait is 0 when no device is selected, as in a DMA cycle:
+#      the bench models a pull-up there instead)
+#   3: bus master: requests (active high), and keeps requesting while it holds the bus: from the grant (n_dack low)
+#      30 cycles, checking every cycle
+#      that the core has released it (bus_en low, every strobe inactive, the data bus not driven), then rests 3000
+#      cycles and requests again
+# Each n_dack cycle ends with a line "x CH DATA TC CYCLES" (time in clocks, data on the bus, tc, length of n_dack);
+# a grant with "m START END VIOLATIONS"; the end of the simulation with "refresh N CYCLES" (refresh cycles: both RAS).
+top = (fa / "fpga_top.sv").read_text()
+dma_devices = """
+`ifdef RISTRETTO_DMA_TEST
+    logic [7:0] dev0_data = 8'h40, dev2_data = 8'ha0;
+    integer live = 0;                   // clocks since reset release: the devices start after 20
+    logic [7:0] dev1_seen;
+    logic [3:0] prev_dack = 4'hf;
+    integer dack_len [0:3];
+    logic dack_tc [0:3];
+    integer dev0_t = 0, dev3_t = 0, dev3_state = 0, dev3_start = 0, dev3_viol = 0;
+    longint clocks = 0, refreshes = 0;
+    logic prev_refresh = 0;
+    integer dma_fd;
+    initial begin
+        dma_fd = $fopen("dma_log.txt", "w");
+        for (int i = 0; i < 4; i++) begin dack_len[i] = 0; dack_tc[i] = 0; end
+    end
+    assign dma_drq[0] = live >= 20 && dev0_t < 2;
+    assign dma_drq[1] = !(live >= 20);                              // active low: always requesting
+    assign dma_drq[2] = live >= 20;
+    assign dma_drq[3] = live >= 20 && dev3_state != 2;               // a master holds its request while it has the bus
+    // n_wait: the system's when a non-DRAM device is selected, else a pull-up, except that device 2 holds it low for
+    // the first 3 cycles of each of its transfers (external wait states)
+    assign cpu_n_wait = !ext_bus_n_nren ? ext_bus_n_wait : !(!ext_bus_n_dack[2] && (prev_dack[2] || dack_len[2] < 3));
+    assign sys_data_out = !ext_bus_n_dack[0] ? dev0_data : !ext_bus_n_dack[2] ? dev2_data : ext_bus_data_out;
+    always @(posedge clk) if (rst) live <= 0; else if (live < 20) live <= live + 1;
+    always @(posedge clk) if (live >= 20) begin
+        clocks <= clocks + 1;
+        dev0_t <= dev0_t == 39 ? 0 : dev0_t + 1;
+        if (!ext_bus_n_dack[1]) dev1_seen <= ext_bus_data_in;
+        for (int i = 0; i < 4; i++) begin
+            if (!ext_bus_n_dack[i]) begin
+                dack_len[i] <= prev_dack[i] ? 1 : dack_len[i] + 1;
+                dack_tc[i] <= prev_dack[i] ? ext_bus_tc : (dack_tc[i] | ext_bus_tc);
+            end
+            if (ext_bus_n_dack[i] && !prev_dack[i] && i != 3)
+                $fdisplay(dma_fd, "x %0d %02x %0d %0d %0d", i,
+                          i == 0 ? dev0_data : i == 1 ? dev1_seen : dev2_data, dack_tc[i], dack_len[i], clocks);
+        end
+        if (ext_bus_n_dack[0] && !prev_dack[0]) dev0_data <= dev0_data + 1;
+        if (ext_bus_n_dack[2] && !prev_dack[2]) dev2_data <= dev2_data + 1;
+        prev_dack <= ext_bus_n_dack;
+        // bus master on channel 3
+        case (dev3_state)
+            0: if (!ext_bus_n_dack[3]) begin dev3_state <= 1; dev3_t <= 0; dev3_start <= clocks; end
+            1: begin
+                if (ext_bus_bus_en || !ext_bus_n_ras_a || !ext_bus_n_ras_b || !ext_bus_n_cas_0 || !ext_bus_n_cas_1 ||
+                    !ext_bus_n_nren || ext_bus_data_out_en) dev3_viol <= dev3_viol + 1;
+                if (dev3_t == 29) begin dev3_state <= 2; dev3_t <= 0; end else dev3_t <= dev3_t + 1;
+            end
+            2: begin
+                if (dev3_t == 0) $fdisplay(dma_fd, "m %0d %0d %0d", dev3_start, clocks, dev3_viol);
+                if (dev3_t == 2999) dev3_state <= 0;
+                dev3_t <= dev3_t + 1;
+            end
+        endcase
+        prev_refresh <= !ext_bus_n_ras_a && !ext_bus_n_ras_b;
+        if (!ext_bus_n_ras_a && !ext_bus_n_ras_b && !prev_refresh) refreshes <= refreshes + 1;
+    end
+    final begin $fdisplay(dma_fd, "refresh %0d %0d", refreshes, clocks); $fclose(dma_fd); end
+`endif
+"""
+a = "    logic [3:0] drq;\n"
+assert a in top
+top = top.replace(a, a + "`ifdef RISTRETTO_DMA_TEST\n    logic [3:0] dma_drq;\n    logic [7:0] sys_data_out;\n    logic cpu_n_wait;\n`endif\n", 1)
+a = ".dram_n_wait(ext_bus_n_wait),"
+assert a in top
+top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n        .dram_n_wait(cpu_n_wait),\n`else\n        .dram_n_wait(ext_bus_n_wait),\n`endif")
+a = "    assign drq = 1'h0;\n"
+assert a in top
+top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n    assign drq = dma_drq;\n`else\n    assign drq = 1'h0;\n`endif\n")
+a = "    BrewV1Top brew ("
+assert a in top
+top = top.replace(a, dma_devices + a, 1)
+a = ".brew_if_data_out(ext_bus_data_out),"
+assert a in top
+top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n        .brew_if_data_out(sys_data_out),\n`else\n        .brew_if_data_out(ext_bus_data_out),\n`endif")
+(out / "fpga_top.sv").write_text(top)
 top = (fa / "sim_top.sv").read_text()
 top = re.sub(r"\$dumpfile\([^)]*\);", "", top)
 top = re.sub(r"\$dumpvars\([^)]*\);", "", top)
