@@ -6,19 +6,25 @@ value unless enabled: it replaces the hold multiplexer in front of every flip-fl
 
 CfgLatch: configuration-register latches (explicit cells), for two-phase CSR writes (ClockEnable.cfg_latch).
 
-LatchEnable: the last gate of a latch enable, z = ~(clk | en_n), i.e. open (1) while the clock is low and en_n is 0.
-It is a NOR2 of the 1.5 um library (pdk_15, vsclib `nr2v1x<drive>`, pins a, b, z) with the clock on one input:
-while the clock is high it holds the enable at 0 whatever en_n does, so the latch can't open on a glitch of the
-decode. Instantiated as the cell itself, not left to ABC, which could restructure the gate (and the clock's place
-in it).
+Clocking (ristretto.py): the clk pin carries twice the core clock's frequency (16 MHz for an 8 MHz core). ClockPhase
+tells its two rising edges apart; two ClockGates make the core's clocks from it: clk_a, a pulse from E0 (the start
+of a core cycle) to Q1 (a quarter cycle later), whose rising edge clocks every register, and clk_b, a pulse from E1
+(the middle of the cycle) to Q3, which replaces the falling edge of an 8 MHz clock: registers that sample in the
+middle of the cycle, and every latch, which is open while clk_b is high.
+
+LatchEnable: the last gate of a latch enable, z = clk_b & en, i.e. open from E1 to Q3 in the cycles en (from
+flip-flops on clk_a) is 1. It is an AND2 of the 1.5 um library (pdk_15, vsclib `an2v0x<drive>`, pins a, b, z) with
+clk_b on one input: while clk_b is low it holds the enable at 0 whatever en does, so the latch can't open on a
+glitch of the decode (en settles before E1 and holds until the next E0, after the window closed at Q3).
+Instantiated as the cell itself, not left to ABC, which could restructure the gate (and the clock's place in it).
 
 Silicon writes whatever generate() returns as the module's whole definition, and the parent instantiates the module
 under its prefixed class name (name_prefix), so the definition is a wrapper with that name around the cell. Under
 `PDK15 (defined by the 1.5 um flow, pdk_15/scripts/synth15.sh and hier15.sh, which also read the library with
 `read_liberty -lib`, so the cell is a black box that ABC leaves alone) the wrapper instantiates the cell; otherwise
 (iverilog, Verilator) it is the cell's behaviour. Not `SYNTHESIS: FPGA tools define that too. FPGA builds generate
-without these structures (rf_latches, queue_latches, clock_gating, load_latches off, cas_delay 0), so they contain no
-wrappers at all.
+without the latch structures (rf_latches, queue_latches, clock_gating, load_latches off), so they contain only the
+clock wrappers (ClockPhase, the two ClockGates), as their behaviour.
 """
 try:
     from .rt_types import *
@@ -27,38 +33,38 @@ except ImportError:
 
 
 class LatchEnable(GenericModule):
-    clk = Input(logic)
-    en_n = Input(logic)      # active low: the latch opens while clk is low and en_n is 0
+    clk = Input(logic)       # clk_b
+    en = Input(logic)        # the latch opens while clk is high and en is 1
     z = Output(logic)
 
     def construct(self, drive: int = 2):
-        assert drive in (1, 2, 3, 4, 6, 8)
+        assert drive in (1, 2, 4, 8)
         self.drive = drive
 
     def body(self):
-        self.z <<= ~(self.clk | self.en_n)
+        self.z <<= self.clk & self.en
 
     def generate(self, netlist, back_end):
         name = netlist.get_module_class_name(self)
-        cell = f"nr2v1x{self.drive}"
+        cell = f"an2v0x{self.drive}"
         return (f"module {name} (\n"
                 f"\tinput logic clk,\n"
-                f"\tinput logic en_n,\n"
+                f"\tinput logic en,\n"
                 f"\toutput logic z\n"
                 f");\n"
                 f"`ifdef PDK15\n"
-                f"\t{cell} u_cell (.a(clk), .b(en_n), .z(z));\n"
+                f"\t{cell} u_cell (.a(clk), .b(en), .z(z));\n"
                 f"`else\n"
-                f"\tassign z = ~(clk | en_n);    // {cell}\n"
+                f"\tassign z = clk & en;    // {cell}\n"
                 f"`endif\n"
                 f"endmodule\n")
 
 
-def latch_enable(clk, en, drive: int = 2):
-    """The enable of a latch that is open while the clock is low and `en` (from flip-flops) is 1."""
+def latch_enable(clk_b, en, drive: int = 2):
+    """The enable of a latch that is open while clk_b is high (E1 to Q3) and `en` (from flip-flops on clk_a) is 1."""
     g = LatchEnable(drive=drive)
-    g.clk <<= clk
-    g.en_n <<= ~en
+    g.clk <<= clk_b
+    g.en <<= en
     return g.z
 
 
@@ -99,68 +105,68 @@ class ClockGate(GenericModule):
                 f"endmodule\n")
 
 
-class DramCas(GenericModule):
-    """The two DRAM CAS pins, with their falling edges delayed (bus_if.py).
-
-    n_cas_0 = (clk | clk_d | win_a_0 | win_b_0) & nr_n_cas_0: low in the low phase of a column cycle (window flip-flops
-    low), or while the non-DRAM strobe is low. n_cas_1 = (~clk | ~clk_d | win_b_1 | win_c_1) & nr_n_cas_1: the same in
-    the high phase. clk_d is the clock through `delay` delay cells (dly2v0x05, ~2.3-2.8 ns each typical, 3.3-3.9 ns
-    slow), so a CAS falls that much after its clock edge, while it still rises with the clock: the column address
-    and the write data, which change at the edge on which their CAS would fall, are set up before it (t_ASC, t_DS),
-    and the read data is still sampled where CAS rises. Costs `delay` cells' worth of t_CAC and CAS pulse width.
-
-    Glitch-free: every input reaches its pin through gates of one polarity (clk and clk_d both positive, through
-    or4 for CAS0, both negative through nd2 for CAS1), and the window inputs are flip-flops whose RTL invariants keep
-    them steady at the clock edge on which the clock input releases the pin (doc/design.md, "Glitch-free strobes").
-    Instantiated as cells (same wrapper scheme as LatchEnable: the cells under `PDK15, the plain function otherwise,
-    without the delay) so synthesis can't restructure them. FPGA builds don't use it (bus_if.py's cas_delay 0)."""
+class ClockPhase(GenericModule):
+    """Which rising edge of the pin clock is which: phase toggles at every rising edge of clk (a flip-flop and an
+    inverter: dfnt1v0x2 u_ph, iv1v0x1 u_inv), so sampled at a rising edge it is 0 at E0 (where a core cycle starts) and
+    1 at E1 (its middle), and it is 1 in the core cycle's first half, 0 in its second. Which edges are E0 is set by the
+    flip-flop's power-on value. The behavioural model starts at 1, so with the pin clock starting at 1 its second
+    rising edge is E0 (in phase with a test bench clock of half the frequency that also starts at 1). Same wrapper
+    scheme as LatchEnable."""
     clk = Input(logic)
-    win_a_0 = Input(logic)
-    win_b_0 = Input(logic)
-    nr_n_cas_0 = Input(logic)
-    win_b_1 = Input(logic)
-    win_c_1 = Input(logic)
-    nr_n_cas_1 = Input(logic)
-    n_cas_0 = Output(logic)
-    n_cas_1 = Output(logic)
-
-    def construct(self, delay: int = 3):
-        assert delay >= 1
-        self.delay = delay
+    phase = Output(logic)
 
     def body(self):
-        # placeholder for Silicon's own simulation (no delay); generate() is what's used
-        self.n_cas_0 <<= (self.clk | self.win_a_0 | self.win_b_0) & self.nr_n_cas_0
-        self.n_cas_1 <<= (~self.clk | self.win_b_1 | self.win_c_1) & self.nr_n_cas_1
+        self.phase <<= self.clk      # placeholder for Silicon's own simulation; generate() is what's used
 
     def generate(self, netlist, back_end):
         name = netlist.get_module_class_name(self)
-        chain = "".join(f"\tdly2v0x05 u_dly{i} (.a({'clk' if i == 0 else f'clk_d{i}'}), .z(clk_d{i + 1}));\n"
-                        for i in range(self.delay))
-        wires = ", ".join(f"clk_d{i + 1}" for i in range(self.delay))
-        d = f"clk_d{self.delay}"
         return (f"module {name} (\n"
                 f"\tinput logic clk,\n"
-                f"\tinput logic win_a_0,\n"
-                f"\tinput logic win_b_0,\n"
-                f"\tinput logic nr_n_cas_0,\n"
-                f"\tinput logic win_b_1,\n"
-                f"\tinput logic win_c_1,\n"
-                f"\tinput logic nr_n_cas_1,\n"
+                f"\toutput logic phase\n"
+                f");\n"
+                f"`ifdef PDK15\n"
+                f"\tlogic phase_n;\n"
+                f"\tdfnt1v0x2 u_ph (.d(phase_n), .cp(clk), .z(phase));\n"
+                f"\tiv1v0x1 u_inv (.a(phase), .z(phase_n));\n"
+                f"`else\n"
+                f"\tinitial phase = 1'b1;\n"
+                f"\talways @(posedge clk) phase <= ~phase;\n"
+                f"`endif\n"
+                f"endmodule\n")
+
+
+class CasGate(GenericModule):
+    """The CAS pins (bus_if.py, "Pin timing"): n_cas_k = win_k & nr_k, the
+    DRAM window (a flip-flop on the pin clock) ANDed with the non-DRAM strobe (a core-clock flip-flop). Explicit cells
+    (an2v0x4, instances u_cas0 / u_cas1: scripts/ristretto_io.sdc disables their b inputs, the non-DRAM strobe, in
+    the DRAM CAS clocks) so synthesis can't merge the gate with other logic. Same wrapper scheme as LatchEnable."""
+    win_0 = Input(logic)
+    nr_0 = Input(logic)
+    win_1 = Input(logic)
+    nr_1 = Input(logic)
+    n_cas_0 = Output(logic)
+    n_cas_1 = Output(logic)
+
+    def body(self):
+        self.n_cas_0 <<= self.win_0 & self.nr_0
+        self.n_cas_1 <<= self.win_1 & self.nr_1
+
+    def generate(self, netlist, back_end):
+        name = netlist.get_module_class_name(self)
+        return (f"module {name} (\n"
+                f"\tinput logic win_0,\n"
+                f"\tinput logic nr_0,\n"
+                f"\tinput logic win_1,\n"
+                f"\tinput logic nr_1,\n"
                 f"\toutput logic n_cas_0,\n"
                 f"\toutput logic n_cas_1\n"
                 f");\n"
                 f"`ifdef PDK15\n"
-                f"\tlogic {wires}, w0, clk_hi_n, w1;\n"
-                f"{chain}"
-                f"\tor4v0x1 u_or0 (.a(clk), .b({d}), .c(win_a_0), .d(win_b_0), .z(w0));\n"
-                f"\tan2v0x4 u_cas0 (.a(w0), .b(nr_n_cas_0), .z(n_cas_0));\n"
-                f"\tnd2v0x1 u_nd1 (.a(clk), .b({d}), .z(clk_hi_n));\n"
-                f"\tor3v0x1 u_or1 (.a(clk_hi_n), .b(win_b_1), .c(win_c_1), .z(w1));\n"
-                f"\tan2v0x4 u_cas1 (.a(w1), .b(nr_n_cas_1), .z(n_cas_1));\n"
+                f"\tan2v0x4 u_cas0 (.a(win_0), .b(nr_0), .z(n_cas_0));\n"
+                f"\tan2v0x4 u_cas1 (.a(win_1), .b(nr_1), .z(n_cas_1));\n"
                 f"`else\n"
-                f"\tassign n_cas_0 = (clk | win_a_0 | win_b_0) & nr_n_cas_0;\n"
-                f"\tassign n_cas_1 = (~clk | win_b_1 | win_c_1) & nr_n_cas_1;\n"
+                f"\tassign n_cas_0 = win_0 & nr_0;\n"
+                f"\tassign n_cas_1 = win_1 & nr_1;\n"
                 f"`endif\n"
                 f"endmodule\n")
 
@@ -207,14 +213,16 @@ class ClockEnable:
 
     gating=True: one ClockGate for all of this object's registers (created at the first reg() call), clocked through
     it, with no hold multiplexer; the gate's enable includes the reset, as Silicon's registers reset synchronously.
-    gating=False: ordinary registers with a clock enable (Reg(d, clock_en=en)), no gate (FPGA).
+    gating=False: ordinary registers with a clock enable (Reg(d, clock_en=en & clk_en)), no gate (FPGA).
 
     latch(d): a latch instead (latches=True), see there.
 
     Sharing is explicit: registers share a gate only through the same ClockEnable object; two objects make two gates
     even for the same enable logic (each gate shows as a ClockGate instance in the per-module area report)."""
-    def __init__(self, clk, rst, en, gating: bool = True, latches: bool = False, drive: int = 4):
+    def __init__(self, clk, rst, en, gating: bool = True, latches: bool = False, drive: int = 4, clk_b=None, clk_en=1):
         self.clk = clk
+        self.clk_en = clk_en        # the core clock's enable (the FPGA build's E0 pulse; 1 with gated clocks)
+        self.clk_b = clk_b          # for latch() and cfg_latch() with latches: the latch window clock
         self.rst = rst
         self.en = en
         self.gating = gating
@@ -225,7 +233,7 @@ class ClockEnable:
 
     def reg(self, d):
         if not self.gating:
-            return Reg(d, clock_en=self.en)
+            return Reg(d, clock_en=self.en & self.clk_en)
         if self.gclk is None:
             g = ClockGate(drive=self.drive)
             g.clk <<= self.clk
@@ -234,15 +242,16 @@ class ClockEnable:
         return Reg(d, clock_port=self.gclk)
 
     def latch(self, d):
-        """Like reg(), but a latch where `latches` is set: open in the low phase of the cycles `en` is 1 (one
-        LatchEnable cell, the clock on one input, shared by this object's latches), closing at the rising edge.
-        Only for registers that no logic reads in the cycle they are written (the latch is transparent then), and
-        whose enable settles before the clock falls (half a cycle: the LatchEnable's clock-gating check). The enable
-        includes the reset, as for reg(); a latch has no reset value of its own. Without `latches`: reg()."""
+        """Like reg(), but a latch where `latches` is set: open from E1 to Q3 of the cycles `en` is 1 (one
+        LatchEnable cell, clk_b on one input, shared by this object's latches). Only for registers that no logic reads
+        in the cycle they are written (the latch is transparent then), and whose enable settles before E1 (half a
+        cycle: the LatchEnable's clock-gating check). The data must be stable from E1 to Q3: a register on clk_a (as
+        it changes only after the next E0). The enable includes the reset, as for reg(); a latch has no reset value of
+        its own. Without `latches`: reg()."""
         if not self.latches:
             return self.reg(d)
         if self.latch_en is None:
-            self.latch_en = latch_enable(self.clk, self.en | self.rst, drive=self.drive)
+            self.latch_en = latch_enable(self.clk_b, self.en | self.rst, drive=self.drive)
         return HighLatch(d, self.latch_en, reset_port=0)
 
     def cfg_latch(self, d, w, reset_value=0):
@@ -250,21 +259,31 @@ class ClockEnable:
         register, which settles early (from the execute stage's CSR state and the address of the instruction held at
         the head of the queue), and `d` (w bits: the CSR write data, from the register file's read port) is stable
         through that cycle and changes only well after it (when the instruction leaves the queue). With `latches`:
-        CfgLatch cells, open in the low phase of the access cycle (one LatchEnable per object, the clock on one input)
+        CfgLatch cells, open from E1 to Q3 of the access cycle (one LatchEnable per object, clk_b on one input)
         and, as the enable includes the reset, through the reset, when the core forces the write data to 0 (the
-        execute stage reads register index 15). reset_value's 1 bits are ORed with a falling-edge copy of the reset
-        (stable when the latch closes at the reset's release, which a rising-edge signal wouldn't be). Without: a
-        register with a clock enable, reset to reset_value."""
+        execute stage reads register index 15). reset_value's 1 bits are ORed with the reset (a clk_a register:
+        stable from E1 to Q3, so also in the last window before its release). Without: a register with a clock
+        enable, reset to reset_value."""
         if not self.latches:
-            return Reg(d, clock_en=self.en, reset_value_port=reset_value)
+            return Reg(d, clock_en=self.en & self.clk_en, reset_value_port=reset_value)
         if self.latch_en is None:
-            self.latch_en = latch_enable(self.clk, self.en | self.rst, drive=self.drive)
+            self.latch_en = latch_enable(self.clk_b, self.en | self.rst, drive=self.drive)
         cl = CfgLatch(w=w)
         if reset_value:
-            rst_n = Wire(logic)
-            rst_n <<= NegReg(self.rst, reset_port=0)
-            cl.d <<= d | Select(rst_n, 0, reset_value)
+            cl.d <<= d | Select(self.rst, 0, reset_value)
         else:
             cl.d <<= d
         cl.e <<= self.latch_en
         return cl.q
+
+
+class EnFSM(FSM):
+    """Silicon's FSM with the core clock's enable on its state register: the FSM's own clock enable port is named
+    clock_en, which isn't among the names Silicon's registers bind their enable to (clk_en, clock_enable, ...), so its
+    state register would run at every pin clock edge in builds without gated clocks. Binds clk_en from the enclosing
+    module, as registers do."""
+    clk_en = ClkEnPort()
+
+    def construct(self):
+        super().construct(reg=lambda d: Reg(d, clock_en=self.clk_en))
+

@@ -18,6 +18,7 @@ except ImportError:
 
 class Refresh(GenericModule):
     clk = ClkPort()
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking")
     rst = RstPort()
 
     divider = Input(Byte)

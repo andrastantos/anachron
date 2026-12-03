@@ -20,6 +20,8 @@ except ImportError:
 
 class MemUnit(GenericModule):
     clk = ClkPort()
+    clk_b = ClkPort(auto_port_names="clk_b", optional=True)   # the latch window clock (cells.py, "Clocking")
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking"): its registers bind to it
     rst = RstPort()
 
     w0 = Input(Half)
@@ -107,9 +109,9 @@ class MemUnit(GenericModule):
         # Registers that hold their value unless loaded (cells.ClockEnable: clock-gated, no hold multiplexers, with
         # clock_gating; clock enables without).
         clk, rst, gating = self.clk, self.rst, self.clock_gating
-        maddr <<= ClockEnable(clk=clk, rst=rst, en=to_mem | to_mul | in_mul, gating=gating).reg(
+        maddr <<= ClockEnable(clk_en=self.clk_en, clk=clk, rst=rst, en=to_mem | to_mul | in_mul, gating=gating).reg(
             SelectFirst(to_mem, self.sum, to_mul, 0, default_port=self.sum))
-        mdata <<= ClockEnable(clk=clk, rst=rst, en=to_mem | to_mul | in_mul | (in_mem & self.bus_rsp.valid),
+        mdata <<= ClockEnable(clk_en=self.clk_en, clk=clk, rst=rst, en=to_mem | to_mul | in_mul | (in_mem & self.bus_rsp.valid),
                               gating=gating).reg(
             SelectFirst(
                 to_mem, self.rb,
@@ -128,7 +130,7 @@ class MemUnit(GenericModule):
             default_port=ll_valid))
         # ll_addr is a latch (open in the low phase of the cycle memll completes; read by a later memsc): its enable
         # settles early (~18 ns at the slow corner), as a latch enable must, unlike the other registers' enables
-        ll_addr <<= ClockEnable(clk=clk, rst=rst, en=in_mem & is_ll_r & load_done, gating=gating,
+        ll_addr <<= ClockEnable(clk_en=self.clk_en, clk=clk, clk_b=self.clk_b, rst=rst, en=in_mem & is_ll_r & load_done, gating=gating,
                                 latches=self.load_latches).latch(maddr[31:2])
 
         self.maddr <<= maddr

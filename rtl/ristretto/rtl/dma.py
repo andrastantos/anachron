@@ -47,6 +47,8 @@ def _one_hot_select(sels, values, w):
 
 class Dma(GenericModule):
     clk = ClkPort()
+    clk_b = ClkPort(auto_port_names="clk_b", optional=True)   # the latch window clock (cells.py, "Clocking")
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking"): its registers bind to it
     rst = RstPort()
 
     drq = Input(Unsigned(4))
@@ -82,7 +84,7 @@ class Dma(GenericModule):
         for i in range(n):
             wr = lambda k: c.write & in_window & (rel[15:2] == i) & (rel[1:0] == k)
             def cfg_reg(en, d, w):
-                ce = ClockEnable(clk=clk, rst=rst, en=en, gating=gating, latches=self.latches)
+                ce = ClockEnable(clk_en=self.clk_en, clk=clk, clk_b=self.clk_b, rst=rst, en=en, gating=gating, latches=self.latches)
                 return ce.cfg_latch(d, w) if self.latches else ce.reg(d)
             cfg = cfg_reg(wr(2), c.wdata[6:0], 7)
             def bit(b):
@@ -92,7 +94,7 @@ class Dma(GenericModule):
             single, rnw, int_en, master, high, polarity, no_cdc = (bit(b) for b in range(7))
             limit = cfg_reg(wr(1), c.wdata, 32)
             served = accept & sel[i] & ~master
-            addr = ClockEnable(clk=clk, rst=rst, en=wr(0) | served, gating=gating).reg(
+            addr = ClockEnable(clk_en=self.clk_en, clk=clk, rst=rst, en=wr(0) | served, gating=gating).reg(
                 Select(wr(0), next_addr, c.wdata))
             last = served & tc
             active = Wire(logic)

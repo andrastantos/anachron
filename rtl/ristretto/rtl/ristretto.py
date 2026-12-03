@@ -6,9 +6,12 @@ BrewV1Top has Espresso's ports and parameters, so it drops into the same system 
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 
     python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
-        [load_latches 0/1] [cas_delay N] [dma_channels N] [refresh 0/1] [timer 0/1] [csr_latches 0/1]   generate SystemVerilog
-        (load_latches to cas_delay 0 for FPGA builds; dma_channels 0 leaves the DMA controller out, refresh 0 the
-        refresh generator, timer 0 the timer)
+        [load_latches 0/1] [dma_channels N] [refresh 0/1] [timer 0/1] [csr_latches 0/1] [mul_bits N]
+        [gated_clocks 0/1]   generate SystemVerilog (FPGA builds: rf_latches to load_latches 0 and gated_clocks 0,
+        e.g. `8 4 0 0 0 0 4 1 1 0 4 0`; dma_channels 0 leaves the DMA controller out, refresh 0 the refresh
+        generator, timer 0 the timer)
+
+The clk pin carries twice the core clock's frequency: 16 MHz for an 8 MHz core (cells.py, "Clocking").
 """
 import sys
 try:
@@ -18,6 +21,7 @@ try:
     from .execute import Execute
     from .dma import Dma
     from .timer import Timer
+    from .cells import ClockPhase, ClockGate
 except ImportError:
     from rt_types import *
     from bus_if import BusIf
@@ -25,6 +29,7 @@ except ImportError:
     from execute import Execute
     from dma import Dma
     from timer import Timer
+    from cells import ClockPhase, ClockGate
 
 
 class BrewV1Top(GenericModule):
@@ -37,9 +42,9 @@ class BrewV1Top(GenericModule):
 
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
-                  clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3,
+                  clock_gating: bool = True, load_latches: bool = True,
                   dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True,
-                  mul_bits: int = 4):
+                  mul_bits: int = 4, gated_clocks: bool = True):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -51,7 +56,6 @@ class BrewV1Top(GenericModule):
         self.queue_latches = queue_latches  # fetch queue in latches (fetch.py)
         self.clock_gating = clock_gating    # clock-gated load registers in the execute stage (cells.ClockEnable)
         self.load_latches = load_latches    # load registers as latches where their timing allows (ClockEnable.latch)
-        self.cas_delay = cas_delay          # delay cells in front of the CAS pins' falling edges (cells.DramCas)
         self.dma_channels = dma_channels    # DMA controller channels (dma.py), 0: no DMA controller
         self.refresh = refresh              # DRAM refresh generator (refresh.py)
         self.timer = timer                  # the timer (timer.py)
@@ -59,8 +63,15 @@ class BrewV1Top(GenericModule):
         # (load_latches): FPGA builds keep flip-flops. CSR writes are two-phase in both (execute.py)
         self.csr_latches = csr_latches and load_latches
         self.mul_bits = mul_bits            # multiplier bits per step (1: 33-cycle multiplies)
-        # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False, cas_delay 0 (plain
-        # flip-flops, no library cells)
+        # gated_clocks: the core's clocks are the pin clock gated to its E0 / E1 pulses (clk_a, clk_b: cells.py,
+        # "Clocking"); off (FPGA builds): every register runs on the pin clock itself, the core's with a clock enable
+        # in the E0 cycles (clk_en), which FPGAs have in every flip-flop. Needs the latch structures and clock
+        # gating off: they need clk_b and gated clocks.
+        self.gated_clocks = gated_clocks
+        assert gated_clocks or not (rf_latches or queue_latches or clock_gating or load_latches), \
+            "gated_clocks 0 needs rf_latches, queue_latches, clock_gating and load_latches 0"
+        # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False (plain flip-flops, no
+        # library cells besides the clock wrappers' behaviour)
 
     def body(self):
         # Reset synchronizer: n_rst may change at any time (button, power-on circuit), but every register resets
@@ -68,10 +79,41 @@ class BrewV1Top(GenericModule):
         # the same cycle. Two flip-flops (no reset of their own) delay assertion and release by two cycles. The local
         # name rst is what the registers and submodules below bind their reset ports to (Silicon looks up the
         # enclosing body's locals before its ports).
+        # Clocks (cells.py, "Clocking"): the pin clock's rising edges alternate between E0 (a core cycle's start)
+        # and E1 (its middle), told apart by ClockPhase. With gated clocks, clk_a is the pin clock gated to its E0
+        # pulses (E0 to Q1), clk_b to its E1 pulses (E1 to Q3), and clk_en is 1. Without (FPGA builds), the core's
+        # registers run on the pin clock with clk_en, the E0 cycles. The local names clk, clk_b and clk_en are what
+        # every register and submodule below binds its clock, latch window clock and clock enable to (without gated
+        # clocks clk is the pin itself, and there is no clk_b).
+        ph = ClockPhase()
+        ph.clk <<= self.clk
+        clk_en = Wire(logic)
+        if self.gated_clocks:
+            gate_a = ClockGate(drive=8)
+            gate_a.clk <<= self.clk
+            gate_a.en <<= ~ph.phase          # sampled while the pin clock is low before E0, where phase is 0
+            gate_b = ClockGate(drive=8)
+            gate_b.clk <<= self.clk
+            gate_b.en <<= ph.phase           # ... before E1, where phase is 1
+            clk = Wire(logic)
+            clk <<= gate_a.gclk
+            clk_b = Wire(logic)
+            clk_b <<= gate_b.gclk
+            clk_en <<= 1
+        else:
+            clk_en <<= ~ph.phase             # at a pin clock edge: E0
+            clk_b = Wire(logic)              # no latches use it
+            clk_b <<= 0
+        rst_sync = Wire(logic)
+        rst_sync <<= Reg(Reg(self.rst, reset_port=0), reset_port=0)
+        # Silicon's synchronous resets take priority over the clock enable, so without gated clocks a reset held
+        # through a cycle would also act at its E1 edge, half a cycle early (a DRAM burst's RAS would rise where its
+        # CAS1 rises): the core's reset is active only where clk_en is (E0; always with gated clocks)
         rst = Wire(logic)
-        rst <<= Reg(Reg(self.rst, reset_port=0), reset_port=0)
-        bus = BusIf(nram_base=self.nram_base, cas_delay=self.cas_delay, refresh=self.refresh,
-                    cfg_latches=self.csr_latches)
+        rst <<= rst_sync & clk_en
+        bus = BusIf(nram_base=self.nram_base, refresh=self.refresh, cfg_latches=self.csr_latches)
+        bus.clk16 <<= self.clk
+        bus.phase <<= ph.phase
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
                      clock_gating=self.clock_gating, load_latches=self.load_latches, csr_latches=self.csr_latches,
@@ -148,7 +190,7 @@ class BrewV1Top(GenericModule):
 
         self.trace_retire = Wire(logic)
         self.trace_rst = Wire(logic)             # the synchronized reset
-        self.trace_rst <<= rst
+        self.trace_rst <<= rst_sync
         self.trace_pc = Wire(Addr)
         self.trace_exc = Wire(logic)
         self.trace_wr = Wire(logic)
@@ -186,16 +228,8 @@ if __name__ == "__main__":
         kw["clock_gating"] = args[5] != "0"
     if len(args) > 6:
         kw["load_latches"] = args[6] != "0"
-    if len(args) > 7:
-        kw["cas_delay"] = int(args[7])
-    if len(args) > 8:
-        kw["dma_channels"] = int(args[8])
-    if len(args) > 9:
-        kw["refresh"] = args[9] != "0"
-    if len(args) > 10:
-        kw["timer"] = args[10] != "0"
-    if len(args) > 11:
-        kw["csr_latches"] = args[11] != "0"
-    if len(args) > 12:
-        kw["mul_bits"] = int(args[12])
+    names = ["dma_channels", "refresh", "timer", "csr_latches", "mul_bits", "gated_clocks"]
+    for k, name in enumerate(names):
+        if len(args) > 7 + k:
+            kw[name] = int(args[7 + k]) if name in ("dma_channels", "mul_bits") else args[7 + k] != "0"
     gen(args[0] if args else "ristretto.sv", **kw)

@@ -11,6 +11,50 @@ area), most of them pipeline registers, queue entries, DMA, timer and event coun
 time for decode, register read, a 32-bit add and write-back in one cycle (Espresso's worst path is ~57 ns at the
 typical corner), so Ristretto spends logic depth instead of registers.
 
+## Clocking
+
+The `clk` pin carries twice the core clock's frequency: 16 MHz for the 8 MHz core (since 2026-12-03; before, the pin
+was the 8 MHz core clock and the design used both of its edges). Its rising edges alternate between **E0**, where a
+core cycle starts, and **E1**, its middle; its falling edges are the quarter points **Q1** and **Q3**. One flip-flop
+(`cells.ClockPhase`) tells E0 from E1 (which is which is set by its power-on value). With `gated_clocks` (the
+default, the 1.5 µm build) two clock gates (`cells.ClockGate`, the instances `gate_a`, `gate_b` in `BrewV1Top`) make
+the core's clocks from the pin clock:
+
+- **`clk_a`**, its E0 pulses (high from E0 to Q1): every register of the core runs on its rising edge.
+- **`clk_b`**, its E1 pulses (high from E1 to Q3): it replaces the falling edge of an 8 MHz clock. Every latch (register
+  file, fetch queue, configuration registers, `ll_addr`) is open while it is high: the last gate of each latch
+  enable is a library AND2 with `clk_b` on one input (`cells.LatchEnable`), which holds the enable closed while
+  `clk_b` is low whatever the decode does. An enable comes from `clk_a` registers and settles before E1 (an OpenSTA
+  clock-gating check), and the latch's data comes from `clk_a` registers too: it changes only after the next E0, a
+  quarter cycle after the latch closed at Q3. With the 8 MHz clock the latches were open for the whole low phase and
+  closed at the edge where their data changed, so each needed a falling-edge copy of its data (40 flip-flops); with
+  the window closing at Q3 none is needed.
+- The bus interface also uses the pin clock itself, for the pin timing (see "Bus interface").
+
+Without gated clocks (FPGA builds: `gated_clocks 0`, which needs the latch structures and clock gating off) every
+register runs on the pin clock, the core's with a clock enable in the E0 cycles (`clk_en`, which FPGAs have in every
+flip-flop): every module has a `clk_en` port, which Silicon's registers bind to automatically (registers with an enable
+of their own AND it in; `cells.EnFSM` passes it to the FSMs, whose enable port Silicon's registers don't bind to).
+Silicon's synchronous resets take priority over the clock enable, so the core's reset is the synchronizer's output
+ANDed with `clk_en` (a reset held through a cycle would otherwise also act at its E1 edge, half a cycle early). In the
+1.5 µm build `clk_en` is 1.
+
+Static timing (`scripts/ristretto.sdc`): the pin clock is created on `clk` (62.5 ns), `clk_a` and `clk_b` are
+generated clocks at the gates' AND cells (edges 1 2 5 and 3 4 7 of the pin clock). This flow builds no clock tree, so
+each gate drives the clock pins of its domain itself (`clk_a`: ~1,300) and its delay into that load (tens of ns) would
+stand for a tree that isn't there: the gates' clock arc is assigned the delay and slew of a buffered tree
+(`ristretto_clk_insertion` 2.5 ns, `_slew` 1 ns), comparable to the old build's port clock (which OpenSTA drives
+ideally). Clock propagation stops at every clock gate's latch output (its enable is no clock: otherwise OpenSTA takes
+the path through the latch and the AND's enable input as the gated clock's latest arrival, ~25 ns late at the slow
+corner). The latch enable check runs with the three clock nets (`clk`, `clk_a`, `clk_b`;
+`pdk_15/scripts/check_latch_enables.py` takes several).
+
+Result (typical / slow corner, against the last 8 MHz build): 670 → 630 flip-flops, 928 → 930 latches (the two gates'),
+27.81 → 27.51 mm² and 87,895 → 86,685 transistors typical, 28.60 → 27.97 mm² and 88,727 → 87,277 slow; setup met at
+both corners and every wire load (core min. period 88.7 / 114.8 ns, large wire load), hold +1.7 / +2.2 ns with
+propagated clocks; every program runs the same cycles. A first version divided the pin clock by two
+(an 8 MHz core clock with an exact duty cycle, the core unchanged) and kept the copies; the gated clocks replaced it.
+
 ## Pipeline: two stages
 
 - **Fetch (F)**: fetches 16-bit words in bursts into an instruction queue. No instruction register: the execute stage
@@ -42,27 +86,25 @@ synthesized as one block).
 
 - Queue: a circular buffer of `queue_words` 16-bit entries (default 8) with a read window of three words for the
   execute stage. Each entry carries an access-violation flag (a fetch AV becomes `exc_inst_av` when X reaches it).
-  The entries are latches (`queue_latches=True`, the default), transparent while the clock is low: their data (the
-  bus interface's falling-edge response register, the AV flag) and enables (response valid, drop, AV push, write pointer) all
-  come from flip-flops, the late redirect is left out of the enable (a word written into an entry a redirect empties
-  is never used), and a word is counted at the next edge, so the execute stage only uses it once its latch has
-  closed: no write register and no bypass. The data must be stable until half a cycle after the latch closes, for
-  the same hold reason as in the register file: the response is a falling-edge register (see "Read path" under the
-  bus interface), and the AV flag has a falling-edge copy. Fetch block 3.79 → 2.76 mm².
+  The entries are latches (`queue_latches=True`, the default), open from E1 to Q3 (see "Clocking"): their data (the
+  bus interface's response register, loaded at E1, and the AV flag) and enables (response valid, drop, AV push, write
+  pointer) all come from flip-flops, the late redirect is left out of the enable (a word written into an entry a
+  redirect empties is never used), and a word is counted at the next edge, so the execute stage only uses it once its
+  latch has closed: no write register and no bypass. Fetch block 3.79 → 2.76 mm² when introduced.
 
-In both the register file and the queue, the last gate of every latch enable is a library NOR2 with the clock on one
-input (`rtl/cells.py`, `LatchEnable`: `nr2v1x4` for the register file's 32-latch enables, `nr2v1x2` for the queue's),
-instantiated explicitly rather than left to ABC: while the clock is high it holds the enable closed whatever the
-decode does. Silicon writes a module's `generate()` result as its whole definition and instantiates it under its
-prefixed class name, so the module is a wrapper of that name: under `PDK15` (defined by the 1.5 µm flow, which
-also reads the library with `read_liberty -lib`, so the cell is a black box; not `SYNTHESIS`, which FPGA tools define too) it instantiates the cell, otherwise (iverilog,
-Verilator) it is the NOR's behaviour. OpenSTA then checks each enable as a clock-gating check (setup before the clock
-falls: 32.5 ns slack at the slow corner, large wire load).
+In both the register file and the queue, the last gate of every latch enable is a library AND2 with `clk_b` on one
+input (`rtl/cells.py`, `LatchEnable`: `an2v0x4` for the register file's 32-latch enables, `an2v0x2` for the queue's;
+until the 16 MHz clocking a NOR2 with the 8 MHz clock), instantiated explicitly rather than left to ABC: while `clk_b`
+is low it holds the enable closed whatever the decode does. Silicon writes a module's `generate()` result as its whole
+definition and instantiates it under its prefixed class name, so the module is a wrapper of that name: under `PDK15`
+(defined by the 1.5 µm flow, which also reads the library with `read_liberty -lib`, so the cell is a black box; not
+`SYNTHESIS`, which FPGA tools define too) it instantiates the cell, otherwise (iverilog, Verilator) it is the gate's
+behaviour. OpenSTA then checks each enable as a clock-gating check (setup before E1).
 
-Every synthesis checks the latches (`pdk_15/scripts/synth15.sh`): hold with propagated clocks (`sta-hold-*.log`) and
-the structure of every latch enable (`latch-enables.txt`, `pdk_15/scripts/check_latch_enables.py`: traced back gate
-by gate, the enable must be held closed by the clock while it is high, each gate having an input pinned by the clock
-at its controlling value).
+Every synthesis checks the latches (`scripts/synth15.sh`): hold with propagated clocks (`sta-hold-*.log`) and the
+structure of every latch enable (`latch-enables.txt`, `pdk_15/scripts/check_latch_enables.py`: traced back gate by
+gate, the enable must be held closed by a clock in one phase, each gate having an input pinned by the clock at its
+controlling value).
 - Bursts: a burst starts when the queue has room for at least `min_burst` words (counting words still to arrive)
   and runs until the queue is full, the end of a 512-byte DRAM page, a taken branch, or the execute stage needing
   the bus for a data access (but not before the queue, counting words still to arrive, holds 4 words: otherwise the
@@ -76,11 +118,11 @@ at its controlling value).
 15 × 32 latches (`lant1`: 10 tracks against the flip-flop's 18, and no enable multiplexer), two combinational read
 ports, one write port (`rf_latches=True`, the default; `False` gives flip-flops). The execute stage computes the
 write data in the same cycle from register reads, so a latch can't be written in that cycle: the write port is
-registered (37 flip-flops) and the selected latch is transparent while the clock is low in the next cycle, its
-enable decoded from flip-flops and gated with the clock by the NOR2 cell described under Fetch. Its data is a falling-edge copy of the write data
-(32 more flip-flops), stable from the latch opening until half a cycle after it closes: the latch closes late, after
-the clock has gone through the gating gate and the enable's buffer tree, so data taken from the rising-edge register
-would violate hold (it did, by 5-12 ns with propagated clocks). A read of the register being written in that cycle
+registered (37 flip-flops) and the selected latch is open from E1 to Q3 of the next cycle, its enable decoded from
+flip-flops and gated with `clk_b` by the AND2 cell described under Fetch. Its data is the registered write data
+itself, which changes only after the next E0, a quarter cycle after the latch closed (with the 8 MHz clock the latch
+closed at the edge where that register changed, and a falling-edge copy of it, 32 flip-flops, was needed for hold).
+A read of the register being written in that cycle
 takes the registered data (bypass), so the execute stage sees the same file as with flip-flops. For timing, paths
 from the latches are two-cycle paths (`scripts/ristretto.sdc`): a latch's new value is first used one cycle after it
 opens. On the 1.5 µm library the file is 5.90 mm² against 9.43 with flip-flops.
@@ -98,7 +140,8 @@ which still has 9.6 ns of slack at the slow corner).
 ## Bus interface
 
 Pin-compatible with Espresso (`cpu_espresso/external_bus_timing.rst`, `memory.rst`; the waveforms in Espresso's
-`bus_if.py` docstring): DRAM page-mode bursts with both clock edges, two banks with the size and swap settings of
+`bus_if.py` docstring) apart from the clock (the pin clock is twice Espresso's): DRAM page-mode bursts with two
+beats a cycle, two banks with the size and swap settings of
 `bus_if_cfg_reg`, RAS-only refresh (see "Refresh"), non-DRAM cycles (8-bit, internal wait states from address bits
 31..28 plus `n_wait`), DMA cycles and bus-master grants (see "DMA"). Requesters in priority order: refresh, DMA,
 data, fetch (`cpu_espresso/uarch.rst`).
@@ -108,41 +151,53 @@ written from those waveforms and from the edge choices in Espresso's `bus_if.py`
 state machine has Espresso's structure; its DMA and external-master states are Ristretto's own (see "DMA"). An
 independent design could save some of its area; not done yet.
 
-**DRAM pin timing** (`scripts/ristretto_io.sdc`, `scripts/io_timing.sh SYNTH_DIR [LIB] [WIRE_LOAD]`, run by
-`synth15.sh`): the CAS pins carry the clock through gates, so they are generated clocks; read data is constrained from
-CAS falling, the address and write data against it, t_AA and t_RAC through a measured core input delay. `io_timing.sh`
-prints the largest DRAM parameters the netlist allows (at the core's pins; pad and board delays are SDC parameters).
+**Pin timing** (`rtl/bus_if.py`, "Pin timing"). The strobes change at E0 and E1, the column address and the write
+data at Q1 and Q3, a quarter cycle (31 ns) from every strobe edge:
+- `n_cas_0` is low from E1 to the next E0, `n_cas_1` from that E0 to E1, as with the 8 MHz clock. Each is a pin-clock
+  flip-flop (the DRAM window, loaded from `win_a_*`) ANDed with the non-DRAM strobe (a `clk_a` flip-flop: its inputs
+  include the memory unit's late request, a full-cycle path that a pin-clock register loaded at E0 would make a
+  half-cycle one) in an explicit cell (`cells.CasGate`).
+- The column address comes at Q1 of its column cycle (`col_q`, a falling-edge register on the pin clock): a quarter
+  before CAS0 falls (E1), a quarter after the previous beat's CAS1 fell (E0). The row, from E0 of a row-phase cycle with
+  RAS, until Q1 (`row_phase`, `row_seen`).
+- Write data: the low byte at Q1 (CAS0 falls at E1), the high byte at Q3 (CAS1 falls at E0), from one falling-edge
+  register. A 16-bit non-DRAM write's byte selection comes from state registers only (it used the combinational
+  next-cycle strobe, which depends on `n_wait` and the reset and is too slow for the quarter cycle to Q1).
+- Read data is sampled on the pin clock where its CAS rises: the low byte at E0 (`din_low`), the high byte at E1.
 
-The column address and the write data change at the clock edge on which their CAS falls (on a double-pumped bus
-the address can't move to the other edge: it would race CAS1's hold instead, and no clock edge falls between the two).
-So each CAS falls `cas_delay` delay cells after its clock edge (`cells.DramCas`: the clock and a delayed copy into
-the CAS gate, which falls when both have fallen and rises with the clock, so the read data is still sampled where
-CAS rises). STA's early clock arrival through such a gate is the undelayed input, which can't end a fall on its own,
-so the setup checks against CAS falling (t_ASC, t_DS) run in a pass of their own with those inputs disabled.
-At 8 MHz, large wire load, typical / slow corner, by `cas_delay`:
+With the 8 MHz clock the column address and the write data changed at the edge on which their CAS fell (no clock
+edge falls between the two CAS pulses of a double-pumped bus), and three delay cells in front of each CAS fall
+(`cells.DramCas`, removed) bought a few ns of t_ASC and t_DS at the cost of t_CAC.
 
-| | 0 | 2 | 3 (default) | 4 |
-|---|---|---|---|---|
-| t_CAC <= | 55.3 / 53.5 | 51.5 / 47.1 | 47.6 / 42.5 | 46.7 / 40.2 |
-| t_ASC margin | -3.5 / -4.9 | +3.2 / +4.6 | +5.6 / +8.1 | +8.0 / +11.6 |
-| t_DS margin | -2.0 / -2.9 | +4.7 / +6.6 | +6.8 / +9.4 | +8.9 / +12.3 |
+`scripts/ristretto_io.sdc` and `scripts/io_timing.sh SYNTH_DIR [LIB] [WIRE_LOAD]` (run by `synth15.sh`): the CAS pins
+are generated clocks of the pin clock's rising edges (the non-DRAM strobe's input of `CasGate` disabled in them); read
+data is constrained from CAS falling, the address and write data against it (setup and hold), t_AA and t_RAC through
+a measured core input delay. `io_timing.sh` prints the largest DRAM parameters the netlist allows, at the core's pins
+(pad and board delays are SDC parameters). Large wire load, typical / slow corner, against the last 8 MHz build (3
+delay cells; slow corner):
 
-(ns, minus pad and board delays; the margins also absorb the address bus's extra board delay over CAS, the SDC's
-`ristretto_addr_skew`). The typical library is the fastest corner characterized; a faster one shrinks the delay and
-the address path alike. t_AA <= 51.7 and t_RAC <= 118.4 (slow) don't change. The cost besides t_CAC: the CAS pulse
-is the delay shorter (half a cycle minus ~10 ns at slow) and three delay cells (~0.01 mm²).
-The t_CAC column for 3 is measured with the falling-edge response register (below), which puts a multiplexer between
-the high-byte data pins and their sampling register; the other columns are from before it (it costs 1.1-1.5 ns).
+| | 16 MHz pin clock | 8 MHz, 3 delay cells (slow) |
+|---|---|---|
+| t_CAC <= | 54.9 / 51.4 | 42.4 |
+| t_AA <= | 82.0 / 79.0 | 51.7 |
+| t_RAC <= | 116.5 / 115.7 | 118.4 |
+| t_ASC <= | 25.9 / 23.9 | 8.1 |
+| t_CAH <= | 32.1 / 32.4 | 50.5 |
+| t_DS <= | 31.7 / 31.9 | 9.4 |
+| t_DH <= | 30.8 / 30.6 | not checked |
 
-**Read path.** A DRAM beat's low byte is sampled at the end of its column cycle C (`din_low`, rising edge), the high
-byte in the middle of C+1 (CAS1 falls at the start of C+1). The response register `rsp_data` is a falling-edge
-register loaded in the middle of C+1, from `din_low` and the high-byte pins directly (non-DRAM beats: from `din_low`
-and `nr_din_high`, both loaded by the end of C), and the response is valid in C+1. Its consumers:
-- the fetch queue's latches, open in the low phase of C+1: the data is there when they open and stays until the
-  middle of C+2, half a cycle after they close, so the queue needs no copy of its own; a fetched word can be decoded
-  in C+2;
+(ns; t_ASC to t_DH are the largest the DRAM may require.) The quarter-cycle margins assume a 50% duty cycle of the pin
+clock (40/60 takes ~6 ns off them); the core itself no longer depends on any duty cycle.
+
+**Read path.** A DRAM beat's low byte is sampled at the end of its column cycle C (`din_low`, E0), the high byte in
+the middle of C+1 (CAS1 falls at the start of C+1). The response register `rsp_data` is a pin-clock register loaded at
+E1 of C+1, from `din_low` and the high-byte pins directly (non-DRAM beats: from `din_low` and `nr_din_high`, both
+loaded by the end of C), and the response is valid in C+1. Its consumers:
+- the fetch queue's latches, open from E1 to Q3 of C+1: the data arrives as they open and stays until E1 of C+2;
+  a fetched word can be decoded in C+2;
 - the memory unit: load data into the register file's write register, `mdata` (first half of a 32-bit load) and the
-  PC (memory-indirect jumps) at the end of C+1, half-cycle paths (40.5 ns slack at the slow corner, large wire load).
+  PC (memory-indirect jumps) at the end of C+1, half-cycle paths. The pin-clock register changes only at E1, so `clk_a`
+  never samples it at the edge it changes (no hold check from the pin clock to `clk_a`).
 The beat's byte enables are held in a register (`rsp_be`) for C+1, where `byte_en` already shows the next beat's.
 Before (2026-12-01) the response was a rising-edge register loaded at the end of C+1 and valid in C+2, and the queue
 kept a falling-edge copy of it: every read was a cycle longer, and 24 more flip-flops. The change saves a cycle on
@@ -151,18 +206,18 @@ every refill after a taken branch or exception and on every load: opt kernels (-
 the running burst earlier; the burst rule under Fetch (4 words) keeps that from leaving the next instruction
 incomplete (without it `sort_insertion` ran 16% slower).
 
-**Glitch-free strobes and reset.** RAS, `n_nren` and `n_we` come straight from flip-flops; each CAS pin is
-`(clk | clk_d | win_a | win_b) & nr_n_cas` (CAS1 with `~clk`, `~clk_d`), instantiated as library cells
-(`cells.DramCas`) so synthesis can't restructure it. Its window inputs are a flip-flop and its copy on the other
-edge, so in every reachable transition its inputs change in one direction, or a steady input holds the gate (checked
-with every arrival order over the simulation's gate transitions, resets included). Every synthesis checks the
+**Glitch-free strobes and reset.** RAS, `n_nren` and `n_we` come straight from flip-flops; each CAS pin is the AND
+of two flip-flops (`cells.CasGate`), the DRAM window and the non-DRAM strobe, of which at most one changes at any edge
+(DRAM beats and non-DRAM or DMA strobes are separated by a precharge or idle cycle). (With the 8 MHz clock each CAS
+gate had the clock and a delayed copy as inputs, and the test checked every arrival order of their changes.) Every
+synthesis checks the
 structure (`scripts/check_strobes.py`, run by `synth15.sh`): each edge-sensitive pin's cone must reach only
 flip-flops and the clock, through unate cells, with each source reaching the pin in one polarity. Reset in a DRAM burst (`first`, `middle`) ends it the way a dropped
 request does: the request is masked, the beat in flight completes, then precharge and idle; the state machine and
 the pin registers reset outside a burst (`brst`), the access's own registers (address, write data, direction) once
 the bus is idle (`drst`). An immediate reset cut CAS0 short (a runt of ~2.7 ns while RAS was low: a byte written
 with whatever was on the bus). Checked with resets injected in every bus state (1 and 4 cycles; `tb/reset_test.py`, part of
-`run_tests.sh`): no hazard, CAS low only with RAS low, RAS, WE and the data drive steady at CAS edges. Non-DRAM cycles and refresh are cut at the reset
+`run_tests.sh`): CAS low only with RAS low, RAS, WE and the data drive steady at CAS edges. Non-DRAM cycles and refresh are cut at the reset
 edge (clean edges). The test system's DRAM model no longer resets its row latch (`rtl/espresso/fpga_system.py`;
 a DRAM chip has no reset).
 
@@ -302,15 +357,15 @@ channel's limit and config (156) and the timer's limit and control (33). Not `ec
 exceptions), the DMA address and timer count (counters) or the interrupt pending bits (set by events).
 
 A CSR write's strobe comes from the decoder and settles at ~70 ns at the slow corner, too late for a latch enable,
-which must settle before the clock falls. So **CSR writes are two-phase**, like an APB access (in every build, so
+which must settle before E1 (half a cycle). So **CSR writes are two-phase**, like an APB access (in every build, so
 that both configurations run the same cycles): the decode cycle (setup), then one cycle in the execute stage's
 `csrw` state (access), the instruction held at the head of the queue. In the access cycle the write strobes come from
 the state register and the held instruction's CSR address and settle early; each register's latch (`cells.CfgLatch`,
-explicit `lant1v0x05` cells named `u_cfg`) opens in its low phase through a `LatchEnable` NOR, with the write data
+explicit `lant1v0x05` cells named `u_cfg`) opens from E1 to Q3 through a `LatchEnable`, with the write data
 straight from the register file's read port (`$rB`), stable through the cycle and changing only well after it, when
 the instruction leaves the queue (hold is checked). Reset: the latches are open during reset while the execute
 stage reads register index 15, which is 0, as write data (the documented reset values); the refresh divider's bit 7
-(reset value 0x80) is ORed with a falling-edge copy of the reset. A CSR write costs one more execute cycle (none in the
+(reset value 0x80) is ORed with the reset (a `clk_a` register, steady through the window). A CSR write costs one more execute cycle (none in the
 benchmark kernels; `tests/system.s`, with four, runs the same 598 cycles: it is fetch-bound, and the extra cycle
 hides behind fetch).
 
@@ -322,7 +377,9 @@ TASK-mode translation, which can't start before the cycle after the access) and 
 (during the access cycle of such a write the controller starts no transfer and holds a running bus-master grant, so
 no bus state depends on the half-updated latch; its own request-history registers can take a mid-cycle value only
 for the channel being written, which a config write deactivates and the activating address write resets). Without
-the freeze the DMA paths failed by up to 29 ns at the slow corner.
+the freeze the DMA paths failed by up to 29 ns at the slow corner. The same invariants cover hold into latch enables
+(the latches open at E1, inside the window of the enables they feed): from the data latches (a word written in a
+window is used from the next cycle on) and from the protection registers (the fetch queue's AV flag), both excepted.
 
 Area (typical, default build): 27.62 → 26.46 mm², 87,964 → 84,132 transistors (slow 28.29 → 27.22 mm², 89,081 →
 85,290); 272 flip-flops became 261 latches (the configuration latches don't need per-register clock gates any more:
@@ -342,17 +399,16 @@ When introduced (246 bits behind 10 gates, before the copy registers went): abou
 the gates cost 0.07 mm² (core 23.33 → 22.33 mm² typical, 23.81 → 23.02 slow). The gated flip-flops see the clock
 ~2.2 ns late, which tightens hold on paths into them from ungated flip-flops (worst +1.4 ns typical).
 
-`ce.latch(d)` makes a latch instead (`load_latches=True`, the default; otherwise it is `reg()`): open in the low phase
-of the cycles the enable is 1, through one shared `LatchEnable` cell, closing at the rising edge. That only suits a
-register that no logic reads in the cycle it is written and whose enable settles before the clock falls (half a
-cycle; the `LatchEnable`'s clock-gating check). Most load enables come from the decoder and settle at ~70 ns at the
+`ce.latch(d)` makes a latch instead (`load_latches=True`, the default; otherwise it is `reg()`): open from E1 to Q3 of
+the cycles the enable is 1, through one shared `LatchEnable` cell. That only suits a register that no logic reads in
+the cycle it is written and whose enable settles before E1 (half a cycle; the `LatchEnable`'s clock-gating check). Most load enables come from the decoder and settle at ~70 ns at the
 slow corner (CSR writes 69.5, exceptions 71.4, a memory instruction starting 71.2), too late; `ll_addr`'s (the
 `memll` load completing) settles at 18 ns, so `ll_addr` is a latch (30 bits, ~0.09 mm²). Its data comes from `maddr`;
 hold at the latches' data pins is at least +6.2 ns.
 
 Timing constraints (`scripts/ristretto.sdc`): paths from the data latches (register file, fetch queue, `ll_addr`) are
 two-cycle paths (a latch's new value is first used in the next cycle), but not paths from the clock gates' own
-latches (`*u_latch`), whose output must settle at the gate's AND within the low phase.
+latches (`*u_latch`), whose output must settle at the gate's AND while its clock is low.
 
 ## Multiplier
 
@@ -388,14 +444,15 @@ LUTs. `run_tests.sh` compares cycle counts between the two configurations, which
 
 `nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
 `queue_latches`, `clock_gating`, `load_latches` (the 1.5 µm structures: latch register file, latch fetch queue,
-clock-gated registers, latch load registers; all default on), `cas_delay` (delay cells before the CAS pins'
-falling edges, default 3), `dma_channels` (DMA controller, 0-4, default 4), `refresh` (refresh generator, default on),
-`timer` (default on; CLI arguments 9, 10 and 11, independent of the build target), `csr_latches` (configuration
-registers in latches, default on, 12th argument; only with `load_latches`, so FPGA builds keep flip-flops),
-`mul_bits` (multiplier bits per step: 1, 2, 4, 8, 16, 32; default 4; 13th argument; the same in every build). FPGA builds turn the five 1.5 µm structures off
-(`ristretto.py OUT.sv 8 4 0 0 0 0 0`): plain flip-flops on
-one clock, no library cells. `scripts/run_tests.sh` tests both configurations and checks that they run every program
-in the same number of cycles.
+clock-gated registers, latch load registers; all default on), `dma_channels` (DMA controller, 0-4, default 4),
+`refresh` (refresh generator, default on), `timer` (default on; CLI arguments 7, 8 and 9 after the output file,
+independent of the build target), `csr_latches` (configuration registers in latches, default on, 10th; only with
+`load_latches`, so FPGA builds keep flip-flops), `mul_bits` (multiplier bits per step: 1, 2, 4, 8, 16, 32; default 4;
+11th; the same in every build), `gated_clocks` (see "Clocking", default on, 12th). FPGA builds turn the 1.5 µm
+structures and the gated clocks off (`ristretto.py OUT.sv 8 4 0 0 0 0 4 1 1 0 4 0`): plain flip-flops on the pin
+clock with clock enables, no library cells (the clock wrappers only as their behaviour). `scripts/run_tests.sh`
+tests both configurations and checks that they run every program in the same number of cycles. (`cas_delay`, the 7th
+argument until 2026-12-03, is gone with the 8 MHz clock.)
 
 ## Tried and not kept
 

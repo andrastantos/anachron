@@ -23,6 +23,24 @@ os.chdir(out)
 print(g.generate_system("fpga_system.sv", rom_content=str(init / "rom.mef"), dram0_content=str(init / "dram.0.mef"),
                         dram1_content=str(init / "dram.1.mef"),
                         dram_size=512 * 1024))
+# Ristretto's address and write data change a quarter cycle after the strobes (bus_if.py, "Pin timing"), and the test
+# system's models sample the bus too coarsely for that. The DRAM models detect CAS and RAS edges with two samples of
+# ~clk2 (at a quarter cycle's spacing) and latch the address and write data at the second: up to 3/8 of a cycle after
+# the strobe fell, after the next column has come. Here they sample at ~10 ns spacing instead (a real DRAM latches at
+# the strobe's edge). The non-DRAM decoder took the row at the clock edge after n_nren fell, the end of the row-phase
+# cycle, which only worked by a zero-delay race with the clock in Espresso's address multiplexer; here it takes it
+# 5 ns after n_nren falls, as a board's transparent latch controlled by n_nren would.
+sysv = (out / "fpga_system.sv").read_text()
+for u in ("u27", "u29"):
+    a = f"\tassign {u}_output_port =  ~ clk2;\n"
+    assert a in sysv
+    sysv = sysv.replace(a, f"\tassign {u}_output_port =  ~ dram_sample_clk;\n")
+a = "\tassign u27_output_port"
+sysv = sysv.replace(a, "\tlogic dram_sample_clk = 1'b1;\n\talways #5 dram_sample_clk = ~dram_sample_clk;\n" + a, 1)
+a = "\talways_ff @(posedge clk) row_addr <= ( ~ brew_if_n_nren & prev_n_nren ? brew_if_addr : row_addr);\n"
+assert a in sysv
+sysv = sysv.replace(a, "\talways @(negedge brew_if_n_nren) begin #5; row_addr <= brew_if_addr; end\n")
+(out / "fpga_system.sv").write_text(sysv)
 print(g.generate_uart("apb_uart.sv"))
 print(g.generate_gpio("apb_gpio.sv"))
 fa = espresso / "anacron_fpga"
@@ -117,8 +135,18 @@ top = top.replace(a, dma_devices + a, 1)
 a = ".brew_if_data_out(ext_bus_data_out),"
 assert a in top
 top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n        .brew_if_data_out(sys_data_out),\n`else\n        .brew_if_data_out(ext_bus_data_out),\n`endif")
+a = "    input logic clk2,\n"
+assert a in top
+top = top.replace(a, a + "    input logic clk16,\n", 1)      # Ristretto's pin clock: twice clk
+a = "    BrewV1Top brew (\n        .clk(clk),\n"
+assert a in top
+top = top.replace(a, "    BrewV1Top brew (\n        .clk(clk16),\n", 1)
 (out / "fpga_top.sv").write_text(top)
 top = (fa / "sim_top.sv").read_text()
+a = "    logic clk2;\n"
+assert a in top
+# clk16 in phase with clk (both start at 1; with cells.ClockPhase starting at 1 the core's clk_a rises with clk)
+top = top.replace(a, a + "    logic clk16 = 1'b1;\n    always #20 clk16 = ~clk16;\n", 1)
 top = re.sub(r"\$dumpfile\([^)]*\);", "", top)
 top = re.sub(r"\$dumpvars\([^)]*\);", "", top)
 # Run length from +timeout_ns=N (default 1 s); report the cycle count (clk period 80 ns) with the exit code
@@ -133,7 +161,11 @@ trace = """
 `ifdef RISTRETTO_TRACE
     integer trace_fd;
     initial trace_fd = $fopen("trace.txt", "w");
-    always @(posedge clk) if (dut.brew.trace_retire && !dut.brew.trace_rst)     // not during reset (the core's synchronized reset): the registers still hold random start values
+    // only once the core's synchronized reset has been seen, and not during it: before and during the power-on
+    // reset the registers still hold their random start values
+    bit trace_seen_rst = 0;
+    always @(posedge clk) if (dut.brew.trace_rst) trace_seen_rst <= 1;
+    always @(posedge clk) if (dut.brew.trace_retire && !dut.brew.trace_rst && trace_seen_rst)
         $fdisplay(trace_fd, "%08x %0d %0d %0d %08x", dut.brew.trace_pc, dut.brew.trace_exc, dut.brew.trace_wr,
                   dut.brew.trace_wr_addr, dut.brew.trace_wr_data);
 `endif
@@ -142,11 +174,11 @@ trace = """
 # (DRAM write burst first / middle cycle, read burst first / middle, precharge, non-DRAM wait, refresh: bus_if.py's
 # BusState numbers), at a random point of the (restarted) program, wait for a cycle in that state and force the
 # core's reset during it (sampled at the edge ending it), for 1 cycle, then all 7 again for 4 cycles. The reset is
-# forced on the output of the core's reset synchronizer (rst_1 in the generated BrewV1Top; a reset at the pin would
+# forced on the output of the core's reset synchronizer (rst_sync in the generated BrewV1Top; a reset at the pin would
 # land two cycles later, in another state), so every unit sees it as it would a pin reset. inject.txt logs the
 # injections; pins.txt has, after every clock edge (the first 100,000 cycles, then from each injection to 30 cycles
-# after it; "gap" between the stretches), the core's reset, the CAS gates' flip-flop inputs (win_a_0 win_b_0
-# nr_n_cas_0, win_b_1 win_c_1 nr_n_cas_1), n_ras_a/b, n_we, data_out_en, n_nren and the bus state.
+# after it; "gap" between the stretches), the core's reset, n_cas_0/1, n_ras_a/b, n_we, data_out_en, n_nren and the
+# bus state.
 reset_test = """
 `ifdef RISTRETTO_RESET_TEST
     integer inj_fd, pins_fd;
@@ -177,10 +209,10 @@ reset_test = """
                 do begin @(posedge clk); #1; waited++; end while (!inj_cond(k) && waited < 200000);
                 if (inj_cond(k)) begin
                     log_on = 1;
-                    force dut.brew.rst_1 = 1;
+                    force dut.brew.rst_sync = 1;
                     $fdisplay(inj_fd, "%0t cond %0d len %0d", $time, k, rep ? 4 : 1);
                     repeat (rep ? 4 : 1) @(posedge clk);
-                    #1 release dut.brew.rst_1;
+                    #1 release dut.brew.rst_sync;
                     log_hold = 30;
                 end else
                     $fdisplay(inj_fd, "%0t cond %0d not found", $time, k);
@@ -198,10 +230,10 @@ reset_test = """
         if (was_logging && !(log_init || log_on)) $fdisplay(pins_fd, "gap");
         was_logging = log_init || log_on;
     end
+    // the CAS pins are flip-flops (no gate inputs to log): the pins themselves
     always @(posedge clk or negedge clk) if (log_init || log_on)
-        #2 $fdisplay(pins_fd, "%s %b %b%b%b %b%b%b %b%b %b %b %b %0d", clk ? "r" : "f", dut.brew.trace_rst,
-                     dut.brew.bus1.win_a_0, dut.brew.bus1.win_b_0, dut.brew.bus1.nr_n_cas_0,
-                     dut.brew.bus1.win_b_1, dut.brew.bus1.win_c_1, dut.brew.bus1.nr_n_cas_1,
+        #2 $fdisplay(pins_fd, "%s %b %b%b %b%b %b %b %b %0d", clk ? "r" : "f", dut.brew.trace_rst,
+                     dut.brew.dram_n_cas_0, dut.brew.dram_n_cas_1,
                      dut.brew.dram_n_ras_a, dut.brew.dram_n_ras_b, dut.brew.dram_n_we, dut.brew.dram_data_out_en,
                      dut.brew.dram_n_nren, dut.brew.bus1.state);
 `endif

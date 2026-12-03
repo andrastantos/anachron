@@ -7,9 +7,9 @@ DMA peripherals and bus masters on n_dack, tc and bus_en (checked where the netl
 A pin is accepted if its logic cone is built only from flip-flop outputs and input ports (the clock), through cells
 whose function is unate in every input, and every source reaches the pin with one polarity on all its paths (no
 signal reconverges with opposite signs, which is what makes a gate network hazard-free when inputs change in one
-direction: the clock and its delayed copy in cells.DramCas, a flip-flop and its copy on the other edge). That the
-flip-flop inputs only change in compatible directions at each edge is an RTL property (doc/design.md, "Glitch-free
-strobes and reset"), not checked here. Exit status 1 if a pin fails."""
+direction). That the flip-flop inputs only change in compatible directions at each edge (for CAS: the DRAM window
+and the non-DRAM strobe never change at the same edge, rtl/bus_if.py "Pin timing") is an RTL property, not checked
+here. Exit status 1 if a pin fails."""
 import itertools, os, re, sys
 K = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../pdk_15/scripts")
 sys.path.insert(0, K)
