@@ -164,3 +164,17 @@ This process also poses an opportunity for collisions: what happens if Disco sta
 However, once nBUSY is de-asserted, the I/O cycle *will* complete. This means that Disco is not allowed to start a VRAM burst if n_we is sampled active. The behavior of the isolation switches also means that Disco can't insert wait-states into an I/O access. It is compelled to complete the transfer in a single cycle. While Espresso supports internal wait-state generation, those wait-states are counted before nWAIT is sampled. This means that Espresso can't reliably insert wait-states into Disco register accesses either.
 
 **Overall, the requirement is that Disco *has to* be able to respond to and complete I/O accesses in a single cycle.**
+
+
+A new approach
+======================
+
+What if we have a `nBUSRQ` signal coming from Disco? It would replace the `nBUSY` signal. This is connected to one of the DMA channel request inputs of the CPU. The difference is though that Disco doesn't monitor `DACK` for bus-access. It assumes that whenever the current cycle finishes (`nRAS` de-asserts), the bus is available and remains available until `nBUSRQ` is de-asserted. So, Disco can assert `nBUSRQ` as soon as it needs data, then - half-cycle or a cycle later - starts monitoring `nRAS`. If it samples high, it can access the bus, after adhering to precharge constraints. An optimization would be that Disco constantly monitors `nRAS` and keeps track of whether a precharge is needed or not.
+
+On the CPU side, the DMA channel is switched to bus-master mode, so it participates in the regular bus-arbitration logic. As Claude suggested, it's also beneficial to break the CPU fetch bursts to give even higher priority bus-access to Disco.
+
+I think this scheme works, but I don't have answers to a few things:
+
+- How the isolation gates are controlled?
+- It's very inefficient to completely hold the CPU off of the bus: it should be able to execute from the *other* `nRAS` bank, at least in a two-bank design. In that case though, the DMA channel configuration must be quite a bit special and we can't tri-state the CPU bus upon grant. Again, more configuration options...
+- How do register accesses work? For that `nNRAM` is asserted and neither `nRAS` are. Eventually, the I/O decoder will assert `nREG_SEL` on Disco. But what if during that time Disco started a transfer? We can't complete the I/O access as the bus is occupied by Disco (and isolated from the CPU) and can't even report this problem through `nWAIT` as we don't have that pin anymore. One solution would be to stall the CPU on any `nNRAM` access if it gave control to Disco, but - again - that's not efficient: most I/O access would not go to Disco.

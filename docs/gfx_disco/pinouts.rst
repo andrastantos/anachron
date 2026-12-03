@@ -1,7 +1,7 @@
 Pinouts
 =======
 
-Disco uses a standard 40-pin DIP package and supports HDMI (DVI really) video and I2S audio outputs. Due to the limited number of pins, the I2S interface uses SYSCLK as the I2C bit-clock signal. It also depends on other chips to implement HPD, CEC and DDC functionality needed for a full HDMI implementation.
+Disco uses a standard 40-pin DIP package and supports HDMI (DVI really) video and I2S audio outputs. Due to the limited number of pins, the I2S interface uses SYSCLK as the I2S bit-clock signal. It also depends on other chips to implement HPD, CEC and DDC functionality needed for a full HDMI implementation.
 
 The addressable memory is 512kBytes, driven by nine (multiplexed) address pins and two n_cas signals.
 
