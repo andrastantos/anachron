@@ -4,6 +4,8 @@ Explicitly instantiated library cells.
 ClockGate: a latch-based clock gate (gclk = clk & en, en sampled while clk is low), for registers that keep their
 value unless enabled: it replaces the hold multiplexer in front of every flip-flop of the register. See below.
 
+CfgLatch: configuration-register latches (explicit cells), for two-phase CSR writes (ClockEnable.cfg_latch).
+
 LatchEnable: the last gate of a latch enable, z = ~(clk | en_n), i.e. open (1) while the clock is low and en_n is 0.
 It is a NOR2 of the 1.5 um library (pdk_15, vsclib `nr2v1x<drive>`, pins a, b, z) with the clock on one input:
 while the clock is high it holds the enable at 0 whatever en_n does, so the latch can't open on a glitch of the
@@ -163,6 +165,42 @@ class DramCas(GenericModule):
                 f"endmodule\n")
 
 
+class CfgLatch(GenericModule):
+    """w latches, transparent while `e` is high: configuration registers written by two-phase CSR writes
+    (ClockEnable.cfg_latch). Explicit library cells (lant1v0x05, instances u_cfg) under `PDK15 for one reason: a
+    stable instance name, by which scripts/ristretto.sdc tells them from the register file's, the fetch queue's and
+    ll_addr's latches (inferred latches get anonymous names in the flattened netlist). Those get a two-cycle
+    exception, these don't (their readers outside the core may use them in the cycle they are written), except the
+    groups the SDC names. The cell is the one an inferred latch maps to, and glitch safety rests on the enable
+    (LatchEnable), not on this. Their behaviour otherwise. Same wrapper scheme as LatchEnable."""
+    def construct(self, w: int):
+        self.w = w
+        self.d = Input(Unsigned(w))
+        self.e = Input(logic)
+        self.q = Output(Unsigned(w))
+
+    def body(self):
+        self.q <<= self.d                    # placeholder for Silicon's own simulation; generate() is what's used
+
+    def generate(self, netlist, back_end):
+        name = netlist.get_module_class_name(self)
+        w = self.w
+        return (f"module {name} (\n"
+                f"\tinput logic [{w - 1}:0] d,\n"
+                f"\tinput logic e,\n"
+                f"\toutput logic [{w - 1}:0] q\n"
+                f");\n"
+                f"`ifdef PDK15\n"
+                f"\tgenvar i;\n"
+                f"\tgenerate for (i = 0; i < {w}; i = i + 1) begin : b\n"
+                f"\t\tlant1v0x05 u_cfg (.d(d[i]), .e(e), .z(q[i]));\n"
+                f"\tend endgenerate\n"
+                f"`else\n"
+                f"\talways @(*) if (e) q = d;\n"
+                f"`endif\n"
+                f"endmodule\n")
+
+
 class ClockEnable:
     """One load enable shared by registers: `ce = ClockEnable(clk=clk, rst=rst, en=en, gating=gating)`, then `q <<= ce.reg(d)` for each
     register that loads `d` in the cycles `en` is 1 and holds its value otherwise.
@@ -206,3 +244,27 @@ class ClockEnable:
         if self.latch_en is None:
             self.latch_en = latch_enable(self.clk, self.en | self.rst, drive=self.drive)
         return HighLatch(d, self.latch_en, reset_port=0)
+
+    def cfg_latch(self, d, w, reset_value=0):
+        """A configuration register written by a two-phase CSR write: `en` is the access cycle's write strobe for this
+        register, which settles early (from the execute stage's CSR state and the address of the instruction held at
+        the head of the queue), and `d` (w bits: the CSR write data, from the register file's read port) is stable
+        through that cycle and changes only well after it (when the instruction leaves the queue). With `latches`:
+        CfgLatch cells, open in the low phase of the access cycle (one LatchEnable per object, the clock on one input)
+        and, as the enable includes the reset, through the reset, when the core forces the write data to 0 (the
+        execute stage reads register index 15). reset_value's 1 bits are ORed with a falling-edge copy of the reset
+        (stable when the latch closes at the reset's release, which a rising-edge signal wouldn't be). Without: a
+        register with a clock enable, reset to reset_value."""
+        if not self.latches:
+            return Reg(d, clock_en=self.en, reset_value_port=reset_value)
+        if self.latch_en is None:
+            self.latch_en = latch_enable(self.clk, self.en | self.rst, drive=self.drive)
+        cl = CfgLatch(w=w)
+        if reset_value:
+            rst_n = Wire(logic)
+            rst_n <<= NegReg(self.rst, reset_port=0)
+            cl.d <<= d | Select(rst_n, 0, reset_value)
+        else:
+            cl.d <<= d
+        cl.e <<= self.latch_en
+        return cl.q

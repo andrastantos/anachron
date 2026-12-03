@@ -6,7 +6,7 @@ BrewV1Top has Espresso's ports and parameters, so it drops into the same system 
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 
     python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
-        [load_latches 0/1] [cas_delay N] [dma_channels N] [refresh 0/1] [timer 0/1]   generate SystemVerilog
+        [load_latches 0/1] [cas_delay N] [dma_channels N] [refresh 0/1] [timer 0/1] [csr_latches 0/1]   generate SystemVerilog
         (load_latches to cas_delay 0 for FPGA builds; dma_channels 0 leaves the DMA controller out, refresh 0 the
         refresh generator, timer 0 the timer)
 """
@@ -38,7 +38,7 @@ class BrewV1Top(GenericModule):
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
                   clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3,
-                  dma_channels: int = 4, refresh: bool = True, timer: bool = True):
+                  dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -54,6 +54,9 @@ class BrewV1Top(GenericModule):
         self.dma_channels = dma_channels    # DMA controller channels (dma.py), 0: no DMA controller
         self.refresh = refresh              # DRAM refresh generator (refresh.py)
         self.timer = timer                  # the timer (timer.py)
+        # configuration registers in latches (cells.ClockEnable.cfg_latch), with the other 1.5 um latch structures
+        # (load_latches): FPGA builds keep flip-flops. CSR writes are two-phase in both (execute.py)
+        self.csr_latches = csr_latches and load_latches
         # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False, cas_delay 0 (plain
         # flip-flops, no library cells)
 
@@ -65,10 +68,11 @@ class BrewV1Top(GenericModule):
         # enclosing body's locals before its ports).
         rst = Wire(logic)
         rst <<= Reg(Reg(self.rst, reset_port=0), reset_port=0)
-        bus = BusIf(nram_base=self.nram_base, cas_delay=self.cas_delay, refresh=self.refresh)
+        bus = BusIf(nram_base=self.nram_base, cas_delay=self.cas_delay, refresh=self.refresh,
+                    cfg_latches=self.csr_latches)
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
-                     clock_gating=self.clock_gating, load_latches=self.load_latches)
+                     clock_gating=self.clock_gating, load_latches=self.load_latches, csr_latches=self.csr_latches)
 
         self.dram <<= bus.dram
         bus.fetch_req <<= fetch.bus_req
@@ -109,7 +113,7 @@ class BrewV1Top(GenericModule):
         # n_int: level-sensitive, active low; two synchronizer flip-flops
         int_sync = Reg(Reg(~self.n_int))
         if self.dma_channels:
-            dma = Dma(channels=self.dma_channels, clock_gating=self.clock_gating)
+            dma = Dma(channels=self.dma_channels, clock_gating=self.clock_gating, latches=self.csr_latches)
             p = csr_port()
             dma.csr <<= p
             ext_rdata, ext_claimed = ext_rdata | p.rdata, ext_claimed | p.claimed
@@ -127,7 +131,7 @@ class BrewV1Top(GenericModule):
             dma_off.is_master <<= 0
             bus.dma_req <<= dma_off
         if self.timer:
-            tmr = Timer(clock_gating=self.clock_gating)
+            tmr = Timer(clock_gating=self.clock_gating, latches=self.csr_latches)
             p = csr_port()
             tmr.csr <<= p
             ext_rdata, ext_claimed = ext_rdata | p.rdata, ext_claimed | p.claimed
@@ -187,4 +191,6 @@ if __name__ == "__main__":
         kw["refresh"] = args[9] != "0"
     if len(args) > 10:
         kw["timer"] = args[10] != "0"
+    if len(args) > 11:
+        kw["csr_latches"] = args[11] != "0"
     gen(args[0] if args else "ristretto.sv", **kw)

@@ -55,10 +55,11 @@ class Dma(GenericModule):
     master_grant = Input(logic)          # the bus interface has released the bus to a master
     interrupt = Output(logic)
 
-    def construct(self, channels: int = 4, clock_gating: bool = True):
+    def construct(self, channels: int = 4, clock_gating: bool = True, latches: bool = False):
         assert 1 <= channels <= 4
         self.channels = channels
         self.clock_gating = clock_gating
+        self.latches = latches            # limit and config in latches (cells.ClockEnable.cfg_latch)
 
     def body(self):
         n = self.channels
@@ -80,13 +81,16 @@ class Dma(GenericModule):
         next_addr = (sel_addr + 1)[31:0]
         for i in range(n):
             wr = lambda k: c.write & in_window & (rel[15:2] == i) & (rel[1:0] == k)
-            cfg = ClockEnable(clk=clk, rst=rst, en=wr(2), gating=gating).reg(c.wdata[6:0])
+            def cfg_reg(en, d, w):
+                ce = ClockEnable(clk=clk, rst=rst, en=en, gating=gating, latches=self.latches)
+                return ce.cfg_latch(d, w) if self.latches else ce.reg(d)
+            cfg = cfg_reg(wr(2), c.wdata[6:0], 7)
             def bit(b):
                 w = Wire(logic)                     # logic, so that ~ inverts (on an Unsigned it is -x-1)
                 w <<= cfg[b]
                 return w
             single, rnw, int_en, master, high, polarity, no_cdc = (bit(b) for b in range(7))
-            limit = ClockEnable(clk=clk, rst=rst, en=wr(1), gating=gating).reg(c.wdata)
+            limit = cfg_reg(wr(1), c.wdata, 32)
             served = accept & sel[i] & ~master
             addr = ClockEnable(clk=clk, rst=rst, en=wr(0) | served, gating=gating).reg(
                 Select(wr(0), next_addr, c.wdata))
@@ -155,12 +159,23 @@ class Dma(GenericModule):
         any_pending = 0
         for i in range(n):
             any_pending = any_pending | (sel[i] & Select(self.master_grant, pendings[i], levels[i]))
-        self.bus_req.valid <<= any_pending
+        # With configuration latches: while a limit or config register is being written (a CSR write's access cycle)
+        # its latch is transparent and its new value settles during the cycle, so in that cycle the controller presents
+        # nothing new to the bus (no transfer starts) and holds a running bus-master grant; registers inside the
+        # controller that may take a mid-cycle value (request level history) belong to the channel being written,
+        # which a config write deactivates and the activating address write resets. scripts/ristretto.sdc relies on
+        # this (two-cycle paths from these latches). Without latches the freeze isn't needed.
+        if self.latches:
+            cfg_wr = c.write & in_window & ((rel[1:0] == 1) | (rel[1:0] == 2))
+            self.bus_req.valid <<= Select(cfg_wr, any_pending, self.master_grant)
+            self.bus_req.is_master <<= Select(cfg_wr, _one_hot_select(sel, masters, 1), self.master_grant)
+        else:
+            self.bus_req.valid <<= any_pending
+            self.bus_req.is_master <<= _one_hot_select(sel, masters, 1)
         self.bus_req.addr <<= sel_addr
         self.bus_req.read_not_write <<= _one_hot_select(sel, rnws, 1)
         self.bus_req.channel <<= concat(*(["1'b0"] * (4 - n)), *reversed(sel)) if n < 4 else concat(*reversed(sel))
         self.bus_req.tc <<= tc
-        self.bus_req.is_master <<= _one_hot_select(sel, masters, 1)
 
         intr = 0
         for p in int_pends:

@@ -31,8 +31,9 @@ class Timer(GenericModule):
     csr = Input(CsrPortIf)               # the core's extension CSR port (claimed / rdata are returned)
     interrupt = Output(logic)
 
-    def construct(self, clock_gating: bool = True):
+    def construct(self, clock_gating: bool = True, latches: bool = False):
         self.clock_gating = clock_gating
+        self.latches = latches            # limit and ctrl in latches (cells.ClockEnable.cfg_latch)
 
     def body(self):
         c = self.csr
@@ -41,9 +42,12 @@ class Timer(GenericModule):
         is_ctrl = c.addr == CSR_TIMER_CTRL
         wr_limit = c.write & is_val
 
-        limit = ClockEnable(clk=self.clk, rst=self.rst, en=wr_limit, gating=self.clock_gating).reg(c.wdata)
+        def cfg_reg(en, d, w):
+            ce = ClockEnable(clk=self.clk, rst=self.rst, en=en, gating=self.clock_gating, latches=self.latches)
+            return ce.cfg_latch(d, w) if self.latches else ce.reg(d)
+        limit = cfg_reg(wr_limit, c.wdata, 32)
         enabled = Wire(logic)
-        enabled <<= Reg(c.wdata[0], clock_en=c.write & is_ctrl)
+        enabled <<= cfg_reg(c.write & is_ctrl, c.wdata[0], 1) if self.latches else Reg(c.wdata[0], clock_en=c.write & is_ctrl)
         count = Wire(Data)
         reached = count == limit
         count <<= Reg(Select(wr_limit | reached, (count + 1)[31:0], 0))

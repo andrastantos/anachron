@@ -77,12 +77,13 @@ class Execute(GenericModule):
     retire_wr_data = Output(Data)
 
     def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True,
-                  clock_gating: bool = True, load_latches: bool = True):
+                  clock_gating: bool = True, load_latches: bool = True, csr_latches: bool = True):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
         self.rf_latches = rf_latches
         self.clock_gating = clock_gating
         self.load_latches = load_latches
+        self.csr_latches = csr_latches      # configuration registers in latches (two-phase CSR writes always)
 
     def body(self):
         fd, fc, fb, fa = fields(self.w0)
@@ -93,6 +94,7 @@ class Execute(GenericModule):
             mem = 1
             mul = 2
             woi = 3
+            csrw = 4        # a CSR write's access cycle (the instruction stays at the head of the queue)
         fsm = FSM()
         fsm.reset_value <<= ExState.exec
         fsm.default_state <<= ExState.exec
@@ -102,6 +104,7 @@ class Execute(GenericModule):
         in_mem = state == ExState.mem
         in_mul = state == ExState.mul
         in_woi = state == ExState.woi
+        in_csrw = state == ExState.csrw
 
         # ---- decode
         dc = Decode(has_multiply=self.has_multiply, has_shift=self.has_shift)
@@ -117,7 +120,8 @@ class Execute(GenericModule):
         # ---- register file
         rf = RegFile(latches=self.rf_latches)
         rf.ra_addr <<= d.ra_addr
-        rf.rb_addr <<= d.rb_addr
+        # with configuration latches the reset writes them through the CSR write data ($rB): index 15 reads 0
+        rf.rb_addr <<= Select(self.rst, d.rb_addr, 15) if self.csr_latches else d.rb_addr
         ra = rf.ra_data
         rb = rf.rb_data
 
@@ -146,7 +150,8 @@ class Execute(GenericModule):
         pcu = PcUnit()
         pc = pcu.pc
         task_mode = pcu.task_mode
-        csr = CsrUnit(has_multiply=self.has_multiply, has_shift=self.has_shift, clock_gating=self.clock_gating)
+        csr = CsrUnit(has_multiply=self.has_multiply, has_shift=self.has_shift, clock_gating=self.clock_gating,
+                      latches=self.csr_latches)
 
         # ---- what the instruction at the head does this cycle
         start = in_exec & (self.count != 0)
@@ -173,7 +178,11 @@ class Execute(GenericModule):
             default_port=pc)
 
         single = Wire(logic)
-        single <<= go & ~d.multi
+        # CSR writes are two-phase (as an APB access): the decode cycle (setup), then csrw (access), in which the
+        # write strobes come from the state register and the address of the held instruction, early in the cycle,
+        # so that configuration latches can be opened by them (cells.ClockEnable.cfg_latch)
+        single <<= go & ~d.multi & ~d.is_csr_wr
+        to_csrw = go & d.is_csr_wr
         to_mem = go & d.is_mem
         to_mul = go & d.is_mul
         to_woi = go & d.is_woi
@@ -183,6 +192,8 @@ class Execute(GenericModule):
         fsm.add_transition(ExState.mem, mem_fault | mem.sc_fail | mem.store_done | mem.load_done, ExState.exec)
         fsm.add_transition(ExState.mul, mem.mul_done, ExState.exec)
         fsm.add_transition(ExState.woi, self.int_req, ExState.exec)
+        fsm.add_transition(ExState.exec, to_csrw, ExState.csrw)
+        fsm.add_transition(ExState.csrw, 1, ExState.exec)
 
         stm_go = single & d.is_stm & ~task_mode
         mode_change = exc | stm_go
@@ -207,7 +218,7 @@ class Execute(GenericModule):
 
         # ---- completion and register write
         woi_done = in_woi & self.int_req
-        done = single | (in_mem & (mem.store_done | mem.load_done | mem.sc_fail)) | mem.mul_done | woi_done
+        done = single | (in_mem & (mem.store_done | mem.load_done | mem.sc_fail)) | mem.mul_done | woi_done | in_csrw
         complete = done & ~exc
         self.pop <<= Select(complete, 0, d.words)
 
@@ -280,7 +291,7 @@ class Execute(GenericModule):
         csr.task_mode <<= task_mode
         csr.wdata <<= rb
         csr.csr_rd <<= single & d.is_csr_rd
-        csr.csr_wr <<= single & d.is_csr_wr
+        csr.csr_wr <<= in_csrw                          # the access cycle of a CSR write
         csr.exc <<= exc
         csr.exc_cause <<= exc_cause
         csr.exc_addr <<= exc_addr

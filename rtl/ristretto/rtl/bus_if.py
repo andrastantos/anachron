@@ -33,10 +33,12 @@ try:
     from .rt_types import *
     from .cells import DramCas
     from .refresh import Refresh
+    from .cells import ClockEnable
 except ImportError:
     from rt_types import *
     from cells import DramCas
     from refresh import Refresh
+    from cells import ClockEnable
 
 
 class BusIf(GenericModule):
@@ -57,20 +59,28 @@ class BusIf(GenericModule):
 
     dram = Output(ExternalBusIf)
 
-    def construct(self, nram_base: int = 0, cas_delay: int = 3, refresh: bool = True):
+    def construct(self, nram_base: int = 0, cas_delay: int = 3, refresh: bool = True, cfg_latches: bool = False):
         self.nram_base = nram_base
         self.refresh = refresh            # with the refresh generator (refresh.py); without it no refresh cycles
+        self.cfg_latches = cfg_latches    # bus_if_cfg_reg in latches (cells.ClockEnable.cfg_latch)
         # cas_delay: delay cells in front of the CAS pins' falling edges (cells.DramCas: explicit cells, the column
         # address and write data set up before CAS falls); 0: the plain function, no library cells (FPGA builds)
         self.cas_delay = cas_delay
 
     def body(self):
         # ---- configuration register
-        refresh_divider = Reg(self.cfg_wdata[7:0], clock_en=self.cfg_write, reset_value_port=0x80)
-        refresh_disable = Reg(self.cfg_wdata[8], clock_en=self.cfg_write)
-        bank_size = Reg(self.cfg_wdata[10:9], clock_en=self.cfg_write)
-        bank_swap = Reg(self.cfg_wdata[11], clock_en=self.cfg_write)
-        single_bank = Reg(self.cfg_wdata[12], clock_en=self.cfg_write)
+        # (written in a CSR write's access cycle, cfg_write; reset value 0x80: refresh every 128 cycles)
+        cfg = Wire(Unsigned(13))
+        cfg <<= ClockEnable(clk=self.clk, rst=self.rst, en=self.cfg_write, gating=False,
+                            latches=self.cfg_latches).cfg_latch(self.cfg_wdata[12:0], 13, reset_value=0x80)
+        refresh_divider = cfg[7:0]
+        refresh_disable = Wire(logic)
+        refresh_disable <<= cfg[8]
+        bank_size = cfg[10:9]
+        bank_swap = Wire(logic)
+        bank_swap <<= cfg[11]
+        single_bank = Wire(logic)
+        single_bank <<= cfg[12]
 
         # ---- refresh requests (refresh.py)
         refresh_done = Wire(logic)

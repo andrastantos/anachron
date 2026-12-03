@@ -293,6 +293,40 @@ setup and hold like data and reach all registers in the same cycle; the two flip
 assertion and release by two cycles, and everything else resets from their output (`trace_rst` for test benches).
 Espresso's `BrewV1Top` has the same synchronizer.
 
+## Configuration registers in latches
+
+The 274 bits written only by CSR writes are latches (`csr_latches`, default on with the other 1.5 µm latch
+structures; FPGA builds keep flip-flops): the four protection registers (72 bits), `bus_if_cfg_reg` (13), each DMA
+channel's limit and config (156) and the timer's limit and control (33). Not `ecause`/`eaddr` (written by
+exceptions), the DMA address and timer count (counters) or the interrupt pending bits (set by events).
+
+A CSR write's strobe comes from the decoder and settles at ~70 ns at the slow corner, too late for a latch enable,
+which must settle before the clock falls. So **CSR writes are two-phase**, like an APB access (in every build, so
+that both configurations run the same cycles): the decode cycle (setup), then one cycle in the execute stage's
+`csrw` state (access), the instruction held at the head of the queue. In the access cycle the write strobes come from
+the state register and the held instruction's CSR address and settle early; each register's latch (`cells.CfgLatch`,
+explicit `lant1v0x05` cells named `u_cfg`) opens in its low phase through a `LatchEnable` NOR, with the write data
+straight from the register file's read port (`$rB`), stable through the cycle and changing only well after it, when
+the instruction leaves the queue (hold is checked). Reset: the latches are open during reset while the execute
+stage reads register index 15, which is 0, as write data (the documented reset values); the refresh divider's bit 7
+(reset value 0x80) is ORed with a falling-edge copy of the reset. A CSR write costs one more execute cycle (none in the
+benchmark kernels; `tests/system.s`, with four, runs the same 598 cycles: it is fetch-bound, and the extra cycle
+hides behind fetch).
+
+Timing: a written value appears in the middle of the access cycle, so readers that may use it in that cycle are
+timed from the latch's opening (`scripts/ristretto.sdc` leaves `*u_cfg` out of the register file's two-cycle
+exception): the bus interface's configuration (bank size, refresh) and the timer meet that. Two groups get a
+two-cycle exception, each backed by the RTL: the protection registers (written only in SCHEDULER mode, read only by
+TASK-mode translation, which can't start before the cycle after the access) and the DMA controller's limit and config
+(during the access cycle of such a write the controller starts no transfer and holds a running bus-master grant, so
+no bus state depends on the half-updated latch; its own request-history registers can take a mid-cycle value only
+for the channel being written, which a config write deactivates and the activating address write resets). Without
+the freeze the DMA paths failed by up to 29 ns at the slow corner.
+
+Area (typical, default build): 27.62 → 26.46 mm², 87,964 → 84,132 transistors (slow 28.29 → 27.22 mm², 89,081 →
+85,290); 272 flip-flops became 261 latches (the configuration latches don't need per-register clock gates any more:
+one `LatchEnable` each instead).
+
 ## Clock-gated registers
 
 Registers that load in some cycles and hold their value otherwise need a hold multiplexer in front of every
@@ -325,7 +359,8 @@ latches (`*u_latch`), whose output must settle at the gate's AND within the low 
 `queue_latches`, `clock_gating`, `load_latches` (the 1.5 µm structures: latch register file, latch fetch queue,
 clock-gated registers, latch load registers; all default on), `cas_delay` (delay cells before the CAS pins'
 falling edges, default 3), `dma_channels` (DMA controller, 0-4, default 4), `refresh` (refresh generator, default on),
-`timer` (default on; CLI arguments 9, 10 and 11, independent of the build target). FPGA builds turn the five 1.5 µm structures off
+`timer` (default on; CLI arguments 9, 10 and 11, independent of the build target), `csr_latches` (configuration
+registers in latches, default on, 12th argument; only with `load_latches`, so FPGA builds keep flip-flops). FPGA builds turn the five 1.5 µm structures off
 (`ristretto.py OUT.sv 8 4 0 0 0 0 0`): plain flip-flops on
 one clock, no library cells. `scripts/run_tests.sh` tests both configurations and checks that they run every program
 in the same number of cycles.

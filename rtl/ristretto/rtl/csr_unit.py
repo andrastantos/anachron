@@ -52,10 +52,12 @@ class CsrUnit(GenericModule):
     bus_cfg_rdata = Input(Data)
     ext = Output(CsrPortIf)
 
-    def construct(self, has_multiply: bool = True, has_shift: bool = True, clock_gating: bool = True):
+    def construct(self, has_multiply: bool = True, has_shift: bool = True, clock_gating: bool = True,
+                  latches: bool = True):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
         self.clock_gating = clock_gating
+        self.latches = latches            # the protection registers in latches (cells.ClockEnable.cfg_latch)
 
     def body(self):
         ecause = Wire(Unsigned(7))
@@ -86,8 +88,9 @@ class CsrUnit(GenericModule):
         csr_wr = self.csr_wr
         gating = self.clock_gating
         def csr_reg(addr):
-            return ClockEnable(clk=self.clk, rst=self.rst, en=csr_wr & (csr_addr == addr),
-                               gating=gating).reg(self.wdata[27:10])
+            ce = ClockEnable(clk=self.clk, rst=self.rst, en=csr_wr & (csr_addr == addr), gating=gating,
+                             latches=self.latches)
+            return ce.cfg_latch(self.wdata[27:10], 18) if self.latches else ce.reg(self.wdata[27:10])
         pmem_base <<= csr_reg(CSR_PMEM_BASE)
         pmem_limit <<= csr_reg(CSR_PMEM_LIMIT)
         dmem_base <<= csr_reg(CSR_DMEM_BASE)
