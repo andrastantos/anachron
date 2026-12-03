@@ -380,6 +380,10 @@ With k = 4: `fir_q15` -43%, `bitops` -27%, `matmul` -20%, `int64` -19%; Ristrett
 Espresso (13.4% with k = 1). Beyond 4 bits the returns flatten (multiplies stop being the bottleneck). The flat
 totals vary by about ±0.5 mm² between synthesis runs; the per-module totals are steadier.
 
+To do: FPGA builds should multiply with a plain `x * y` (one or two steps) that the tool maps onto DSP blocks; the
+explicit carry-save tree, needed here because the step shares the ALU's adder, prevents that and maps poorly onto
+LUTs. `run_tests.sh` compares cycle counts between the two configurations, which would then differ for multiplies.
+
 ## Parameters
 
 `nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
