@@ -396,3 +396,26 @@ parameter (9th CLI argument), the register file's read ports, the fetch window, 
   the netlists didn't change either), so a tighter target is no remedy.
 - Checked: each bus against the logic version gate by gate in iverilog (a model of the cell; random data and selects;
   never undriven or contended); the full test suite passed in both configurations with unchanged cycle counts.
+
+**Multi-cycle shifter** (2026-12-03). A smaller shifter, run several times: `shift_levels` = L, a bidirectional
+shifter of L levels shifting by up to 2^L - 1 bits per pass, the first pass in the decode cycle (shifts by less than
+2^L stay single-cycle), further passes in an execute state that keeps the partial result in the memory unit's data
+register (as the multiplier does) with a 5-bit remaining count; a shift took ceil(amount / (2^L - 1)) cycles. The code
+is in `doc/experiments/multicycle-shifter.diff.txt` (applies to anachron `2cc65a3`: CLI arguments 13 `shift_levels`,
+14 `shift_bidir`).
+
+| Shifter | Shifter mm² | ALU mm² | Core (per-module total) | Opt kernel cycles, geomean / total | Worst kernels |
+|---|---|---|---|---|---|
+| 5 levels (kept: right shifter + bit reversal) | 1.03 | 3.51 | 30.67 mm², 93,820 transistors | - | - |
+| 5 levels, bidirectional | 1.27 | 3.84 | 31.00 | 0 | - |
+| 4 levels | 1.01 | 3.65 | 30.82 (+0.15) | +0.07% / +0.06% | int64 +0.7% |
+| 3 levels | 0.75 | 3.41 | 30.58 (-0.09) | +0.5% / +0.4% | int64 +2.3%, crc32_table +1.8% |
+| 2 levels | 0.52 | 3.16 | 30.32 (-0.35) | +4.5% / +2.5% | crc32_bitwise +19%, crc32_table +16% |
+| 1 level | 0.24 | 2.75 | 29.92 (-0.75) | +17% / +10% | crc32_bitwise +94%, crc32_table +62% |
+
+The loop's control (an input multiplexer on the shifter, the count register, an input on the data register) eats
+most of the shifter's savings: only 2 or 1 level saves anything noticeable (1.2% or 2.6% of the core), at 4.5% or 17%
+of performance. Per-module totals because the flat totals varied by up to ±0.5 mm² between runs (the bidirectional
+5-level shifter, the same size as the kept one, came out +0.87 mm² there). A bidirectional shifter only pays at 3
+levels or fewer; at 5 the right shifter with bit reversal is smaller. All variants passed the 48 random programs in
+lockstep and the opt kernels, and met timing at both corners.

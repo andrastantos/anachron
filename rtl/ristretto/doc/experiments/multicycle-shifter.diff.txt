@@ -1,0 +1,277 @@
+diff --git a/rtl/ristretto/rtl/alu.py b/rtl/ristretto/rtl/alu.py
+index 8e49d0f..2f40c16 100644
+--- a/rtl/ristretto/rtl/alu.py
++++ b/rtl/ristretto/rtl/alu.py
+@@ -42,6 +42,30 @@ class Shifter(Module):
+         self.result <<= Select(self.left, v, rev(v))
+ 
+ 
++class StepShifter(GenericModule):
++    """A bidirectional shifter of `levels` levels (shift amounts 1, 2, ... 2^(levels-1)): shifts x left or right
++    (arithmetic: the fill is x[31]) by `amount` (levels bits)."""
++    x = Input(Data)
++    left = Input(logic)
++    arith = Input(logic)
++    result = Output(Data)
++
++    def construct(self, levels: int = 5):
++        self.levels = levels
++        self.amount = Input(Unsigned(levels))
++
++    def body(self):
++        v = self.x
++        fill = self.arith & self.x[31]
++        for k in range(self.levels):
++            n = 1 << k
++            fills = Select(fill, Unsigned(n)(0), Unsigned(n)((1 << n) - 1))
++            right = concat(fills, v[31:n])
++            left = concat(v[31 - n:0], f"{n}'b0")
++            v = Select(self.amount[k], v, Select(self.left, right, left))
++        self.result <<= v
++
++
+ class Alu(GenericModule):
+     w0 = Input(Half)
+     dec = Input(DecodeIf)
+@@ -56,9 +80,19 @@ class Alu(GenericModule):
+     sum = Output(Unsigned(33))
+     logic_res = Output(Data)
+     shift_res = Output(Data)
++    # multi-cycle shifts (shift_levels < 5): a pass shifts by up to 2^levels - 1; the first pass is in the decode
++    # cycle (op_x by op_y), each further one in the execute stage's shift state (sh_acc by sh_rem)
++    in_shift = Input(logic)
++    sh_acc = Input(Data)                 # the value shifted so far (the memory unit's data register)
++    sh_rem = Input(Unsigned(5))          # shift amount still to do
++    sh_rem_next = Output(Unsigned(5))    # ... after this cycle's pass
++    sh_more = Output(logic)              # a shift needs another pass after this cycle's
+ 
+-    def construct(self, has_shift: bool = True):
++    def construct(self, has_shift: bool = True, shift_levels: int = 5, shift_bidir: bool = False):
+         self.has_shift = has_shift
++        assert 1 <= shift_levels <= 5
++        self.shift_levels = shift_levels  # 5: single cycle
++        self.shift_bidir = shift_bidir or shift_levels < 5   # a bidirectional shifter (else right + bit reversal)
+ 
+     def body(self):
+         d = self.dec
+@@ -106,12 +140,32 @@ class Alu(GenericModule):
+         adder.sub <<= ~self.in_mul & (d.is_cmp | (d.is_addsub & (fc == 5)))
+         self.sum <<= adder.sum
+ 
+-        if self.has_shift:
++        L = self.shift_levels
++        if self.has_shift and not self.shift_bidir:
+             sh = Shifter()
+             sh.x <<= op_x
+             sh.amount <<= op_y[4:0]
+             sh.left <<= fc == 6
+             sh.arith <<= fc == 8
+             self.shift_res <<= sh.result
++            self.sh_rem_next <<= 0
++            self.sh_more <<= 0
++        elif self.has_shift:
++            amt = Select(self.in_shift, op_y[4:0], self.sh_rem)
++            sh = StepShifter(levels=L)
++            sh.x <<= Select(self.in_shift, op_x, self.sh_acc)
++            sh.left <<= fc == 6
++            sh.arith <<= fc == 8
++            if L == 5:
++                step = amt
++            else:
++                step = Select(amt >= (1 << L), amt[L - 1:0], (1 << L) - 1)
++            sh.amount <<= step
++            rem_next = (amt - step)[4:0]
++            self.shift_res <<= sh.result
++            self.sh_rem_next <<= rem_next
++            self.sh_more <<= (rem_next != 0) if L < 5 else 0
+         else:
+             self.shift_res <<= 0
++            self.sh_rem_next <<= 0
++            self.sh_more <<= 0
+diff --git a/rtl/ristretto/rtl/execute.py b/rtl/ristretto/rtl/execute.py
+index e0a751f..81fc428 100644
+--- a/rtl/ristretto/rtl/execute.py
++++ b/rtl/ristretto/rtl/execute.py
+@@ -77,13 +77,16 @@ class Execute(GenericModule):
+     retire_wr_data = Output(Data)
+ 
+     def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True,
+-                  clock_gating: bool = True, load_latches: bool = True, csr_latches: bool = True):
++                  clock_gating: bool = True, load_latches: bool = True, csr_latches: bool = True,
++                  shift_levels: int = 5, shift_bidir: bool = False):
+         self.has_multiply = has_multiply
+         self.has_shift = has_shift
+         self.rf_latches = rf_latches
+         self.clock_gating = clock_gating
+         self.load_latches = load_latches
+         self.csr_latches = csr_latches      # configuration registers in latches (two-phase CSR writes always)
++        self.shift_levels = shift_levels    # shifter levels: 5 single-cycle, fewer: multi-cycle shifts (alu.py)
++        self.shift_bidir = shift_bidir
+ 
+     def body(self):
+         fd, fc, fb, fa = fields(self.w0)
+@@ -95,6 +98,7 @@ class Execute(GenericModule):
+             mul = 2
+             woi = 3
+             csrw = 4        # a CSR write's access cycle (the instruction stays at the head of the queue)
++            shift = 5       # further passes of a multi-cycle shift (shift_levels < 5)
+         fsm = FSM()
+         fsm.reset_value <<= ExState.exec
+         fsm.default_state <<= ExState.exec
+@@ -105,6 +109,7 @@ class Execute(GenericModule):
+         in_mul = state == ExState.mul
+         in_woi = state == ExState.woi
+         in_csrw = state == ExState.csrw
++        in_shift = state == ExState.shift
+ 
+         # ---- decode
+         dc = Decode(has_multiply=self.has_multiply, has_shift=self.has_shift)
+@@ -127,7 +132,7 @@ class Execute(GenericModule):
+ 
+         # ---- units
+         mem = MemUnit(clock_gating=self.clock_gating, load_latches=self.load_latches)
+-        alu = Alu(has_shift=self.has_shift)
++        alu = Alu(has_shift=self.has_shift, shift_levels=self.shift_levels, shift_bidir=self.shift_bidir)
+         alu.w0 <<= self.w0
+         alu.dec <<= d
+         alu.ra <<= ra
+@@ -135,6 +140,12 @@ class Execute(GenericModule):
+         alu.in_mul <<= in_mul
+         alu.mul_acc <<= mem.maddr
+         alu.mul_y <<= mem.mdata
++        alu.in_shift <<= in_shift
++        alu.sh_acc <<= mem.mdata
++        sh_rem = Wire(Unsigned(5))
++        sh_rem <<= Reg(alu.sh_rem_next)
++        alu.sh_rem <<= sh_rem
++        sh_more = alu.sh_more
+         sum33 = alu.sum
+         sum = sum33[31:0]
+ 
+@@ -181,8 +192,10 @@ class Execute(GenericModule):
+         # CSR writes are two-phase (as an APB access): the decode cycle (setup), then csrw (access), in which the
+         # write strobes come from the state register and the address of the held instruction, early in the cycle,
+         # so that configuration latches can be opened by them (cells.ClockEnable.cfg_latch)
+-        single <<= go & ~d.multi & ~d.is_csr_wr
++        single <<= go & ~d.multi & ~d.is_csr_wr & ~(d.is_shift & sh_more)
+         to_csrw = go & d.is_csr_wr
++        to_shift = go & d.is_shift & sh_more              # a shift by more than one pass does
++        shift_last = in_shift & ~sh_more
+         to_mem = go & d.is_mem
+         to_mul = go & d.is_mul
+         to_woi = go & d.is_woi
+@@ -194,6 +207,9 @@ class Execute(GenericModule):
+         fsm.add_transition(ExState.woi, self.int_req, ExState.exec)
+         fsm.add_transition(ExState.exec, to_csrw, ExState.csrw)
+         fsm.add_transition(ExState.csrw, 1, ExState.exec)
++        fsm.add_transition(ExState.exec, to_shift, ExState.shift)
++        fsm.add_transition(ExState.shift, sh_more, ExState.shift)
++        fsm.add_transition(ExState.shift, ~sh_more, ExState.exec)
+ 
+         stm_go = single & d.is_stm & ~task_mode
+         mode_change = exc | stm_go
+@@ -208,6 +224,8 @@ class Execute(GenericModule):
+         mem.sum <<= sum
+         mem.rb <<= rb
+         mem.op_y <<= alu.op_y
++        mem.sh_load <<= to_shift | in_shift
++        mem.sh_step <<= alu.shift_res
+         mem.task_mode <<= task_mode
+         mem.dmem_base <<= csr.dmem_base
+         mem.dmem_limit <<= csr.dmem_limit
+@@ -218,7 +236,7 @@ class Execute(GenericModule):
+ 
+         # ---- completion and register write
+         woi_done = in_woi & self.int_req
+-        done = single | (in_mem & (mem.store_done | mem.load_done | mem.sc_fail)) | mem.mul_done | woi_done | in_csrw
++        done = single | (in_mem & (mem.store_done | mem.load_done | mem.sc_fail)) | mem.mul_done | woi_done | in_csrw | shift_last
+         complete = done & ~exc
+         self.pop <<= Select(complete, 0, d.words)
+ 
+@@ -229,7 +247,7 @@ class Execute(GenericModule):
+         wr_data = Wire(Data)
+         call_e = single & d.is_call_e
+         wr_en <<= ~exc & ((single & d.writes_reg) | (mem.load_done & ~d.is_ind) | (wr_ind & (fd[1:0] == 0)) |
+-                          sc_end | mem.mul_done)
++                          sc_end | mem.mul_done | shift_last)
+         wr_addr <<= SelectFirst(
+             call_e, 14,
+             single, fd,
+@@ -253,6 +271,7 @@ class Execute(GenericModule):
+         wr_data <<= SelectFirst(
+             single, single_val,
+             mem.mul_done, sum,
++            shift_last, alu.shift_res,
+             wr_ind, pcu.pc_next,
+             sc_end, Select(mem.sc_fail, 0, 1),
+             default_port=mem.load_val)
+diff --git a/rtl/ristretto/rtl/mem_unit.py b/rtl/ristretto/rtl/mem_unit.py
+index 83ee0c7..4b40be2 100644
+--- a/rtl/ristretto/rtl/mem_unit.py
++++ b/rtl/ristretto/rtl/mem_unit.py
+@@ -50,6 +50,9 @@ class MemUnit(GenericModule):
+     load_val = Output(Data)
+     load_word = Output(Data)
+     mul_done = Output(logic)
++    # multi-cycle shifts: the data register holds the value shifted so far (loaded with each pass's result)
++    sh_load = Input(logic)
++    sh_step = Input(Data)
+ 
+     def construct(self, clock_gating: bool = True, load_latches: bool = True):
+         self.clock_gating = clock_gating
+@@ -107,11 +110,12 @@ class MemUnit(GenericModule):
+         clk, rst, gating = self.clk, self.rst, self.clock_gating
+         maddr <<= ClockEnable(clk=clk, rst=rst, en=to_mem | to_mul | in_mul, gating=gating).reg(
+             SelectFirst(to_mem, self.sum, to_mul, 0, default_port=self.sum))
+-        mdata <<= ClockEnable(clk=clk, rst=rst, en=to_mem | to_mul | in_mul | (in_mem & self.bus_rsp.valid),
++        mdata <<= ClockEnable(clk=clk, rst=rst, en=to_mem | to_mul | in_mul | (in_mem & self.bus_rsp.valid) | self.sh_load,
+                               gating=gating).reg(
+             SelectFirst(
+                 to_mem, self.rb,
+                 to_mul, self.op_y,
++                self.sh_load, self.sh_step,
+                 in_mul, concat(mdata[30:0], "1'b0"),
+                 default_port=concat(mdata[31:16], rsp)))                 # in_mem & bus_rsp.valid
+         mul_cnt <<= Reg(Select(in_mul, 0, (mul_cnt + 1)[4:0]))
+diff --git a/rtl/ristretto/rtl/ristretto.py b/rtl/ristretto/rtl/ristretto.py
+index a2e82ce..d496947 100644
+--- a/rtl/ristretto/rtl/ristretto.py
++++ b/rtl/ristretto/rtl/ristretto.py
+@@ -38,7 +38,8 @@ class BrewV1Top(GenericModule):
+     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
+                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
+                   clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3,
+-                  dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True):
++                  dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True,
++                  shift_levels: int = 5, shift_bidir: bool = False):
+         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
+         # DRAM pages
+         self.nram_base = nram_base
+@@ -57,6 +58,8 @@ class BrewV1Top(GenericModule):
+         # configuration registers in latches (cells.ClockEnable.cfg_latch), with the other 1.5 um latch structures
+         # (load_latches): FPGA builds keep flip-flops. CSR writes are two-phase in both (execute.py)
+         self.csr_latches = csr_latches and load_latches
++        self.shift_levels = shift_levels    # shifter levels (alu.py): 5 single-cycle shifts, fewer multi-cycle ones
++        self.shift_bidir = shift_bidir      # with 5 levels: a bidirectional shifter instead of right + bit reversal
+         # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False, cas_delay 0 (plain
+         # flip-flops, no library cells)
+ 
+@@ -72,7 +75,8 @@ class BrewV1Top(GenericModule):
+                     cfg_latches=self.csr_latches)
+         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
+         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
+-                     clock_gating=self.clock_gating, load_latches=self.load_latches, csr_latches=self.csr_latches)
++                     clock_gating=self.clock_gating, load_latches=self.load_latches, csr_latches=self.csr_latches,
++                     shift_levels=self.shift_levels, shift_bidir=self.shift_bidir)
+ 
+         self.dram <<= bus.dram
+         bus.fetch_req <<= fetch.bus_req
+@@ -193,4 +197,8 @@ if __name__ == "__main__":
+         kw["timer"] = args[10] != "0"
+     if len(args) > 11:
+         kw["csr_latches"] = args[11] != "0"
++    if len(args) > 12:
++        kw["shift_levels"] = int(args[12])
++    if len(args) > 13:
++        kw["shift_bidir"] = args[13] != "0"
+     gen(args[0] if args else "ristretto.sv", **kw)
