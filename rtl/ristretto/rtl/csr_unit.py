@@ -31,6 +31,8 @@ CSR_CAPABILITY = 0x8001
 
 class CsrUnit(GenericModule):
     clk = ClkPort()
+    clk_b = ClkPort(auto_port_names="clk_b", optional=True)   # the latch window clock (cells.py, "Clocking")
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking"): its registers bind to it
     rst = RstPort()
 
     w1 = Input(Half)                     # CSR address
@@ -88,7 +90,7 @@ class CsrUnit(GenericModule):
         csr_wr = self.csr_wr
         gating = self.clock_gating
         def csr_reg(addr):
-            ce = ClockEnable(clk=self.clk, rst=self.rst, en=csr_wr & (csr_addr == addr), gating=gating,
+            ce = ClockEnable(clk_en=self.clk_en, clk=self.clk, clk_b=self.clk_b, rst=self.rst, en=csr_wr & (csr_addr == addr), gating=gating,
                              latches=self.latches)
             return ce.cfg_latch(self.wdata[27:10], 18) if self.latches else ce.reg(self.wdata[27:10])
         pmem_base <<= csr_reg(CSR_PMEM_BASE)
@@ -98,10 +100,10 @@ class CsrUnit(GenericModule):
         self.bus_cfg_write <<= csr_wr & (csr_addr == CSR_BUS_IF_CFG)
         hwi_pending = ~self.task_mode & self.int_req
         ecause_clear = self.csr_rd & (csr_addr == CSR_ECAUSE)
-        ecause <<= ClockEnable(clk=self.clk, rst=self.rst, en=self.exc | hwi_pending | ecause_clear,
+        ecause <<= ClockEnable(clk_en=self.clk_en, clk=self.clk, rst=self.rst, en=self.exc | hwi_pending | ecause_clear,
                               gating=gating, drive=1).reg(
             SelectFirst(self.exc, self.exc_cause, hwi_pending, EXC_HWI, default_port=0))
-        eaddr <<= ClockEnable(clk=self.clk, rst=self.rst, en=self.exc, gating=gating).reg(self.exc_addr)
+        eaddr <<= ClockEnable(clk_en=self.clk_en, clk=self.clk, rst=self.rst, en=self.exc, gating=gating).reg(self.exc_addr)
 
         self.ext.addr <<= csr_addr
         self.ext.read <<= self.csr_rd

@@ -23,7 +23,7 @@ Pin behaviour is the Anachron bus (anachron/docs/cpu_espresso/external_bus_timin
 
 Requesters are served in priority order refresh, DMA, data, fetch; arbitration happens in the idle state only, and
 the winner keeps the bus until its burst (or bus-master grant) ends. Read data comes back on the owner's response
-port in the cycle after the beat's column cycle, from the middle of that cycle (a falling-edge register).
+port in the cycle after the beat's column cycle, from the middle of that cycle (a register loaded at E1).
 
 bus_if_cfg_reg (CSR 0x0200): bits 7..0 refresh divider, 8 refresh disable, 10..9 DRAM bank size (0: 128k, 1: 512k,
 2: 2M, 3: 8M per bank: the bank select is word-address bit 16, 18, 20 or 22), 11 bank swap, 12 single bank (both
@@ -31,18 +31,20 @@ n_ras signals select the same bank).
 """
 try:
     from .rt_types import *
-    from .cells import DramCas
+    from .cells import CasGate, EnFSM
     from .refresh import Refresh
     from .cells import ClockEnable
 except ImportError:
     from rt_types import *
-    from cells import DramCas
+    from cells import CasGate, EnFSM
     from refresh import Refresh
     from cells import ClockEnable
 
 
 class BusIf(GenericModule):
     clk = ClkPort()
+    clk_b = ClkPort(auto_port_names="clk_b", optional=True)   # the latch window clock (cells.py, "Clocking")
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking"): its registers bind to it
     rst = RstPort()
 
     data_req = Input(BusRequestIf)
@@ -59,19 +61,19 @@ class BusIf(GenericModule):
 
     dram = Output(ExternalBusIf)
 
-    def construct(self, nram_base: int = 0, cas_delay: int = 3, refresh: bool = True, cfg_latches: bool = False):
+    clk16 = Input(logic)                 # the pin clock (twice the core clock's frequency; cells.py "Clocking")
+    phase = Input(logic)                 # cells.ClockPhase's
+
+    def construct(self, nram_base: int = 0, refresh: bool = True, cfg_latches: bool = False):
         self.nram_base = nram_base
         self.refresh = refresh            # with the refresh generator (refresh.py); without it no refresh cycles
         self.cfg_latches = cfg_latches    # bus_if_cfg_reg in latches (cells.ClockEnable.cfg_latch)
-        # cas_delay: delay cells in front of the CAS pins' falling edges (cells.DramCas: explicit cells, the column
-        # address and write data set up before CAS falls); 0: the plain function, no library cells (FPGA builds)
-        self.cas_delay = cas_delay
 
     def body(self):
         # ---- configuration register
         # (written in a CSR write's access cycle, cfg_write; reset value 0x80: refresh every 128 cycles)
         cfg = Wire(Unsigned(13))
-        cfg <<= ClockEnable(clk=self.clk, rst=self.rst, en=self.cfg_write, gating=False,
+        cfg <<= ClockEnable(clk_en=self.clk_en, clk=self.clk, clk_b=self.clk_b, rst=self.rst, en=self.cfg_write, gating=False,
                             latches=self.cfg_latches).cfg_latch(self.cfg_wdata[12:0], 13, reset_value=0x80)
         refresh_divider = cfg[7:0]
         refresh_disable = Wire(logic)
@@ -123,7 +125,7 @@ class BusIf(GenericModule):
         # Non-DRAM cycles and refresh are cut at the reset edge (their strobes are plain flip-flops: no runt).
         brst = Wire(logic)
         drst = Wire(logic)
-        fsm = FSM()
+        fsm = EnFSM()
         fsm.reset_port <<= brst
         fsm.reset_value <<= BusState.idle
         fsm.default_state <<= BusState.idle
@@ -139,7 +141,7 @@ class BusIf(GenericModule):
         # owner: 0 fetch, 1 data, 2 refresh, 3 DMA (chosen in idle, held until the bus is idle again)
         owner_comb = SelectFirst(refresh_req, 2, self.dma_req.valid, 3, self.data_req.valid, 1, default_port=0)
         owner = Wire(Unsigned(2))
-        owner <<= Select(idle, Reg(owner_comb, clock_en=idle, reset_port=brst), owner_comb)
+        owner <<= Select(idle, Reg(owner_comb, clock_en=idle & self.clk_en, reset_port=brst), owner_comb)
         is_fetch = owner == 0
         is_data = owner == 1
         is_refresh = owner == 2
@@ -165,11 +167,11 @@ class BusIf(GenericModule):
         req_nram = (req_addr[26:25] == self.nram_base) & ~is_refresh & ~is_dma
         req_dram = ~req_nram & ~is_refresh & ~is_dma          # DMA cycles have their own states, with DRAM addressing
         req_dma = is_dma & ~self.dma_req.is_master
-        dram_muxing = Select(start, Reg(req_dram | req_dma, clock_en=start, reset_port=brst), req_dram | req_dma)
+        dram_muxing = Select(start, Reg(req_dram | req_dma, clock_en=start & self.clk_en, reset_port=brst), req_dram | req_dma)
 
         # wait states: address bits 31..28 minus one (0 -> 15)
         req_ws = (req_addr[30:27] - 1)[3:0]
-        ws_store = Reg(req_ws, clock_en=start, reset_port=brst)
+        ws_store = Reg(req_ws, clock_en=start & self.clk_en, reset_port=brst)
         ws = Wire(Unsigned(4))
         waiting_state = (state == BusState.nr_wait) | (state == BusState.nr_dual_wait) | (state == BusState.dma_wait)
         ws <<= Reg(Select(start,
@@ -179,9 +181,9 @@ class BusIf(GenericModule):
                           req_ws))
         waiting = ~self.dram.n_wait | (ws != 0)
         nr_16bit = Wire(logic)
-        nr_16bit <<= Reg((req_byte_en == 3) & req_nram, clock_en=start, reset_port=brst)
+        nr_16bit <<= Reg((req_byte_en == 3) & req_nram, clock_en=start & self.clk_en, reset_port=brst)
         nr_access = Wire(logic)
-        nr_access <<= Reg(req_nram, clock_en=start, reset_port=brst)
+        nr_access <<= Reg(req_nram, clock_en=start & self.clk_en, reset_port=brst)
 
         fsm.add_transition(BusState.idle, req_valid & is_refresh, BusState.refresh)
         fsm.add_transition(BusState.idle, req_valid & req_nram, BusState.nr_first)
@@ -211,25 +213,25 @@ class BusIf(GenericModule):
 
         # ---- address
         bank_sel = Select(bank_size, req_addr[16], req_addr[18], req_addr[20], req_addr[22])
-        bank = Select(start, Reg(bank_sel, clock_en=start, reset_port=brst), bank_sel)
+        bank = Select(start, Reg(bank_sel, clock_en=start & self.clk_en, reset_port=brst), bank_sel)
         row_in = Select(dram_muxing,
                         req_addr[21:11],
                         concat(req_addr[21], req_addr[19], req_addr[17], req_addr[15:8]))
         row = Wire(Unsigned(11))
-        row <<= Reg(Select(is_refresh, row_in, refresh_row), clock_en=start, reset_port=brst)
+        row <<= Reg(Select(is_refresh, row_in, refresh_row), clock_en=start & self.clk_en, reset_port=brst)
         col = Wire(Unsigned(11))
         col <<= Reg(Select(dram_muxing,
                            req_addr[10:0],
                            concat(req_addr[20], req_addr[18], req_addr[16], req_addr[7:0])),
-                    clock_en=accept, reset_port=drst)
+                    clock_en=accept & self.clk_en, reset_port=drst)
         rnw = Wire(logic)
-        rnw <<= Reg(req_rnw, clock_en=start, reset_port=drst, reset_value_port=1)
+        rnw <<= Reg(req_rnw, clock_en=start & self.clk_en, reset_port=drst, reset_value_port=1)
         drive_data = Wire(logic)
-        drive_data <<= Reg(~req_rnw & ~is_dma, clock_en=start, reset_port=drst)     # DMA: the peripheral's data
+        drive_data <<= Reg(~req_rnw & ~is_dma, clock_en=start & self.clk_en, reset_port=drst)     # DMA: the peripheral's data
         byte_en = Wire(Unsigned(2))
-        byte_en <<= Select(accept, Reg(req_byte_en, clock_en=accept, reset_port=drst), req_byte_en)
+        byte_en <<= Select(accept, Reg(req_byte_en, clock_en=accept & self.clk_en, reset_port=drst), req_byte_en)
         wdata = Wire(Half)
-        wdata <<= Reg(Select(req_byte_en[0], concat(req_data[7:0], req_data[7:0]), req_data), clock_en=accept, reset_port=drst)
+        wdata <<= Reg(Select(req_byte_en[0], concat(req_data[7:0], req_data[7:0]), req_data), clock_en=accept & self.clk_en, reset_port=drst)
 
         # ---- control pins, registered (glitch-free)
         ras_active = ((next_state == BusState.first) | (next_state == BusState.middle) | (next_state == BusState.precharge) |
@@ -263,85 +265,106 @@ class BusIf(GenericModule):
         win_a_0 <<= Reg(~byte_en[0] | no_col, reset_value_port=1, reset_port=brst)
         win_a_1 = Wire(logic)
         win_a_1 <<= Reg(~byte_en[1] | no_col, reset_value_port=1, reset_port=brst)
-        win_b_0 = Wire(logic)
-        win_b_0 <<= NegReg(win_a_0, reset_value_port=1, reset_port=brst)
-        win_c_1 = Wire(logic)
-        win_c_1 <<= Reg(win_a_1, reset_value_port=1, reset_port=brst)
-        win_b_1 = Wire(logic)
-        win_b_1 <<= NegReg(win_a_1, reset_value_port=1, reset_port=brst)
 
         self.dram.n_ras_a <<= ~ras_a
         self.dram.n_ras_b <<= ~ras_b
-        # CAS: low in the half cycle the window flip-flops select (CAS0 while the clock is low, CAS1 while it is high),
-        # or while the non-DRAM strobe is low
-        if self.cas_delay:
-            cas = DramCas(delay=self.cas_delay)
-            cas.clk <<= self.clk
-            cas.win_a_0 <<= win_a_0
-            cas.win_b_0 <<= win_b_0
-            cas.nr_n_cas_0 <<= nr_n_cas_0
-            cas.win_b_1 <<= win_b_1
-            cas.win_c_1 <<= win_c_1
-            cas.nr_n_cas_1 <<= nr_n_cas_1
-            self.dram.n_cas_0 <<= cas.n_cas_0
-            self.dram.n_cas_1 <<= cas.n_cas_1
-        else:
-            self.dram.n_cas_0 <<= (win_a_0 | win_b_0 | self.clk) & nr_n_cas_0
-            self.dram.n_cas_1 <<= (win_b_1 | win_c_1 | ~self.clk) & nr_n_cas_1
-        col_neg = NegReg(col, reset_port=drst)
-        row_phase = ((state == BusState.first) | (state == BusState.nr_first) | (state == BusState.nr_dual_first) |
-                     (state == BusState.refresh) | (state == BusState.dma_first)) & self.clk
-        self.dram.addr <<= Select(row_phase, col_neg, row)
         self.dram.n_we <<= rnw
         self.dram.data_out_en <<= drive_data
+        self.dram.n_nren <<= n_nren
 
-        # write data: low byte in the first half-cycle, high byte in the second; a non-DRAM 16-bit write sends the
-        # low byte in the first transfer and the high byte in the second
         second_byte = Wire(logic)
         second_byte <<= Reg(Select(n_nren, second_byte | nr_cas_1, 0))
-        data_out_low = NegReg(Select(nr_access,
-                                     wdata[7:0],
-                                     Select(nr_16bit & (second_byte | nr_cas_1 | ~nr_n_cas_1), wdata[7:0], wdata[15:8])), reset_port=drst)
-        data_out_high = Reg(Select(nr_access,
-                                   wdata[15:8],
-                                   Select(nr_16bit & (second_byte | nr_cas_1), wdata[7:0], wdata[15:8])), reset_port=drst)
-        self.dram.data_out <<= Select(self.clk, data_out_low, data_out_high)
+        read_beat = ((state == BusState.first) | (state == BusState.middle) |
+                     ((state == BusState.nr_wait) & ~waiting & ~nr_16bit) |
+                     ((state == BusState.nr_dual_wait) & ~waiting)) & rnw
+        # rsp_be: the beat's byte enables, held from its column cycle (byte_en already shows the next beat's in C+1)
+        rsp_be = Reg(byte_en)
+        din_low_en = (state == BusState.nr_wait) | (state == BusState.first) | (state == BusState.middle)
+        nr_din_high_en = state == BusState.nr_dual_wait
 
-        self.dram.n_nren <<= n_nren
+        def rsp_mux(din_low, din_high):
+            return Select(rsp_be, 0, concat("8'b0", din_low), concat("8'b0", din_high), concat(din_high, din_low))
+
+        rsp_data = Wire(Half)
+        # ---- Pin timing. clk16, the pin clock, has its rising edges at E0 (the start of a core cycle, where clk_a
+        # rises) and E1 (the middle, where clk_b rises): `phase` is 0 / 1 there; its falling edges at the quarter
+        # points Q1 and Q3 (`phase` 1 / 0 there). Every strobe comes from flip-flops on clk16 or clk_a, with no clock
+        # in a gate (CAS: see below); the strobes change at E0/E1, the address and the write data at Q1/Q3, a quarter
+        # cycle (31 ns at 8 MHz) from every strobe edge:
+        #   n_cas_0 low from E1 to the next E0, n_cas_1 from E0 to E1 of the next cycle;
+        #   the column address at Q1 of its column cycle: set up a quarter before CAS0 falls (E1), held a quarter
+        #   after the previous beat's CAS1 fell (E0); the row (from E0 of a row-phase cycle, with RAS) until Q1;
+        #   write data: the low byte at Q1 (CAS0 falls at E1), the high byte at Q3 (CAS1 falls at E0).
+        #   Read data is sampled on clk16 where its CAS rises: the low byte at E0, the high byte at E1.
+        # The clk16 register the core reads (rsp_data) changes only at E1, so clk_a never samples it at the edge it
+        # changes (scripts/ristretto.sdc: no hold check from clk16 to clk_a); the fetch queue's latches (open from E1
+        # to Q3) take it in the window that starts as it changes.
+        ph = self.phase
+        at_e1 = ph               # at a clk16 rising edge: E1 (else E0)
+        at_q1 = ph               # at a clk16 falling edge: Q1 (else Q3)
+        # CAS: the DRAM window (dram_n_cas_*, clk16 flip-flops loaded from win_a_*: CAS0 low from E1 to E0, CAS1
+        # from E0 to E1) ANDed with the non-DRAM strobe (nr_n_cas_*, clk_a flip-flops: their inputs include the
+        # memory unit's late request, a full-cycle path that a clk16 register loaded at E0 would make a half-cycle
+        # one in STA). Glitch-free: at any edge at most one of the
+        # two inputs changes (DRAM beats and non-DRAM/DMA strobes never meet at an edge: a precharge or idle
+        # cycle separates them). An explicit gate (cells.CasGate).
+        dram_n_cas_0 = Wire(logic)
+        dram_n_cas_0 <<= Reg(Select(at_e1, 1, win_a_0), clock_port=self.clk16, clock_en=1, reset_port=0)
+        dram_n_cas_1 = Wire(logic)
+        dram_n_cas_1 <<= Reg(Select(at_e1, win_a_1 | brst, 1), clock_port=self.clk16, clock_en=1, reset_port=0)
+        cas = CasGate()
+        cas.win_0 <<= dram_n_cas_0
+        cas.nr_0 <<= nr_n_cas_0
+        cas.win_1 <<= dram_n_cas_1
+        cas.nr_1 <<= nr_n_cas_1
+        self.dram.n_cas_0 <<= cas.n_cas_0
+        self.dram.n_cas_1 <<= cas.n_cas_1
+        # address: the row from E0 of a row-phase cycle (row_phase, a clk_a register, with RAS) to Q1
+        # (row_seen, at the falling edges: set at Q1 of a row-phase cycle, kept at its Q3), the column (col_q, at
+        # every falling edge; col changes at E0 only) after that
+        row_phase = Wire(logic)
+        row_phase <<= Reg((next_state == BusState.first) | (next_state == BusState.nr_first) |
+                          (next_state == BusState.nr_dual_first) | (next_state == BusState.refresh) |
+                          (next_state == BusState.dma_first), reset_port=brst)
+        row_seen = Wire(logic)
+        row_seen <<= NegReg(row_phase & (at_q1 | row_seen), clock_port=self.clk16, clock_en=1, reset_port=0)
+        col_q = NegReg(col, clock_port=self.clk16, clock_en=1, reset_port=0)
+        self.dram.addr <<= Select(row_phase & ~row_seen, col_q, row)
+        # write data: the low byte at Q1 (it goes out with CAS0), the high byte at Q3 (with CAS1), one register
+        # loading at both, so STA times both selections against the quarter cycle from E0 to Q1: they come from
+        # registers only. A non-DRAM 16-bit write (nr_access & nr_16bit) sends the low byte in the first transfer and
+        # the high byte in the second, which starts after nr_dual_first (second_byte is set from the cycle after).
+        dual_first = state == BusState.nr_dual_first
+        dout_low = Select(nr_access,
+                          wdata[7:0],
+                          Select(nr_16bit & (second_byte | dual_first | ~nr_n_cas_1), wdata[7:0], wdata[15:8]))
+        dout_high = Select(nr_access,
+                           wdata[15:8],
+                           Select(nr_16bit & (second_byte | dual_first), wdata[7:0], wdata[15:8]))
+        self.dram.data_out <<= NegReg(Select(at_q1, dout_high, dout_low), clock_port=self.clk16, clock_en=1, reset_port=0)
+
+        # ---- read data, on clk16 where its CAS rises: din_low (and a non-DRAM 16-bit read's second byte) at
+        # E0 at the end of the beat's cycle C, the response at E1 of C+1 (a DRAM beat's high byte straight from
+        # the pins, CAS1 rising there), valid from the middle of C+1
+        din_low = Wire(Byte)
+        din_low <<= Reg(self.dram.data_in, clock_port=self.clk16, clock_en=~at_e1 & din_low_en, reset_port=0)
+        nr_din_high = Reg(self.dram.data_in, clock_port=self.clk16, clock_en=~at_e1 & nr_din_high_en, reset_port=0)
+        din_high = Select(nr_access, self.dram.data_in, Select(nr_16bit, din_low, nr_din_high))
+        rsp_data <<= Reg(rsp_mux(din_low, din_high), clock_port=self.clk16, clock_en=at_e1, reset_port=0)
+
         # DMA handshake pins, registered (glitch-free): n_dack and tc for the cycles of a DMA transfer (tc on a
         # channel's last one) or a bus-master grant; bus_en low while the bus is released. n_dack and tc reset at once
         # (rst, not brst): a DMA cycle that completes under reset (its RAS and a read's CAS run on, see brst) must not
         # acknowledge a peripheral, nor must the random state after power-on
         dack_next = ((next_state == BusState.dma_first) | (next_state == BusState.dma_wait) |
                      (next_state == BusState.dma_last) | (next_state == BusState.external))
-        dma_ch = Select(start, Reg(self.dma_req.channel, clock_en=start), self.dma_req.channel)
-        dma_tc = Select(start, Reg(self.dma_req.tc & req_dma, clock_en=start), self.dma_req.tc & req_dma)
+        dma_ch = Select(start, Reg(self.dma_req.channel, clock_en=start & self.clk_en), self.dma_req.channel)
+        dma_tc = Select(start, Reg(self.dma_req.tc & req_dma, clock_en=start & self.clk_en), self.dma_req.tc & req_dma)
         self.dram.n_dack <<= Reg(~Select(dack_next, 0, dma_ch), reset_value_port=0xf)
         self.dram.tc <<= Reg(dack_next & dma_tc)
         self.dram.bus_en <<= Reg(next_state != BusState.external, reset_value_port=1)
         self.master_grant <<= state == BusState.external
 
-        # ---- read data
-        read_beat = ((state == BusState.first) | (state == BusState.middle) |
-                     ((state == BusState.nr_wait) & ~waiting & ~nr_16bit) |
-                     ((state == BusState.nr_dual_wait) & ~waiting)) & rnw
-        din_low = Wire(Byte)
-        din_low <<= Reg(self.dram.data_in, clock_en=(state == BusState.nr_wait) | (state == BusState.first) | (state == BusState.middle))
-        nr_din_high = Reg(self.dram.data_in, clock_en=(state == BusState.nr_dual_wait))
-        # The response is a falling-edge register, loaded in the middle of the cycle after the beat (C+1) and valid
-        # in that cycle: a DRAM beat's high byte is on the pins then (CAS1 falls at the start of C+1), its low byte
-        # and a non-DRAM beat's bytes are in din_low / nr_din_high since the end of C. Its consumers see it from the
-        # middle of C+1 to the middle of C+2: the fetch queue's latches (open in the low phase of C+1, closed long
-        # before it changes) and the memory unit (half-cycle paths into rising-edge registers at the end of C+1).
-        # rsp_be: the beat's byte enables, held from its column cycle (byte_en already shows the next beat's in C+1).
-        rsp_be = Reg(byte_en)
-        din_high = Select(nr_access, self.dram.data_in, Select(nr_16bit, din_low, nr_din_high))
-        rsp_data = Wire(Half)
-        rsp_data <<= NegReg(Select(rsp_be,
-                                   0,
-                                   concat("8'b0", din_low),
-                                   concat("8'b0", din_high),
-                                   concat(din_high, din_low)))
         self.data_rsp.valid <<= Reg(read_beat & is_data)
         self.fetch_rsp.valid <<= Reg(read_beat & is_fetch)
         self.data_rsp.data <<= rsp_data

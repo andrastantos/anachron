@@ -11,6 +11,7 @@ except ImportError:
 
 class PcUnit(Module):
     clk = ClkPort()
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking")
     rst = RstPort()
 
     w0 = Input(Half)

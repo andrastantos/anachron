@@ -26,6 +26,8 @@ CSR_TIMER_CTRL = 0x0402
 
 class Timer(GenericModule):
     clk = ClkPort()
+    clk_b = ClkPort(auto_port_names="clk_b", optional=True)   # the latch window clock (cells.py, "Clocking")
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking"): its registers bind to it
     rst = RstPort()
 
     csr = Input(CsrPortIf)               # the core's extension CSR port (claimed / rdata are returned)
@@ -43,11 +45,11 @@ class Timer(GenericModule):
         wr_limit = c.write & is_val
 
         def cfg_reg(en, d, w):
-            ce = ClockEnable(clk=self.clk, rst=self.rst, en=en, gating=self.clock_gating, latches=self.latches)
+            ce = ClockEnable(clk_en=self.clk_en, clk=self.clk, clk_b=self.clk_b, rst=self.rst, en=en, gating=self.clock_gating, latches=self.latches)
             return ce.cfg_latch(d, w) if self.latches else ce.reg(d)
         limit = cfg_reg(wr_limit, c.wdata, 32)
         enabled = Wire(logic)
-        enabled <<= cfg_reg(c.write & is_ctrl, c.wdata[0], 1) if self.latches else Reg(c.wdata[0], clock_en=c.write & is_ctrl)
+        enabled <<= cfg_reg(c.write & is_ctrl, c.wdata[0], 1) if self.latches else Reg(c.wdata[0], clock_en=c.write & is_ctrl & self.clk_en)
         count = Wire(Data)
         reached = count == limit
         count <<= Reg(Select(wr_limit | reached, (count + 1)[31:0], 0))

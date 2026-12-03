@@ -23,6 +23,7 @@ try:
     from .pc_unit import PcUnit
     from .mem_unit import MemUnit
     from .csr_unit import *
+    from .cells import EnFSM
 except ImportError:
     from rt_types import *
     from regfile import RegFile
@@ -32,9 +33,12 @@ except ImportError:
     from pc_unit import PcUnit
     from mem_unit import MemUnit
     from csr_unit import *
+    from cells import EnFSM
 
 class Execute(GenericModule):
     clk = ClkPort()
+    clk_b = ClkPort(auto_port_names="clk_b", optional=True)   # the latch window clock (cells.py, "Clocking")
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking"): its registers bind to it
     rst = RstPort()
 
     # fetch queue window
@@ -97,7 +101,7 @@ class Execute(GenericModule):
             mul = 2
             woi = 3
             csrw = 4        # a CSR write's access cycle (the instruction stays at the head of the queue)
-        fsm = FSM()
+        fsm = EnFSM()
         fsm.reset_value <<= ExState.exec
         fsm.default_state <<= ExState.exec
         state = Wire()

@@ -26,6 +26,8 @@ except ImportError:
 
 class Fetch(GenericModule):
     clk = ClkPort()
+    clk_b = ClkPort(auto_port_names="clk_b", optional=True)   # the latch window clock (cells.py, "Clocking")
+    clk_en = ClkEnPort()                 # the core clock's enable (cells.py, "Clocking"): its registers bind to it
     rst = RstPort()
 
     bus_req = Output(BusRequestIf)
@@ -129,25 +131,22 @@ class Fetch(GenericModule):
         words = [Wire(Half) for _ in range(n)]
         avs = [Wire(logic) for _ in range(n)]
         if self.latches:
-            # Latches, transparent while the clock is low. Their enables (response valid, drop, av_push, the write
-            # pointer) all come from flip-flops, so they have settled before the clock falls; the redirect (late, from
-            # the execute stage) is left out: a word written into an entry that a redirect empties is never used. A
-            # word written in the low phase is counted at the next edge, so the execute stage only uses it once the
-            # latch has closed: no bypass. The data must be stable from the latch opening until half a cycle after it
-            # closes (the closing comes late, through the gating gate and the enable's buffers): the bus interface's
-            # response is a falling-edge register already, and the AV flag gets a falling-edge copy.
-            av_n = Wire(logic)
-            av_n <<= NegReg(av_push)
-            # The enable's last gate is an explicit library NOR2 with the clock on one input (cells.LatchEnable).
+            # Latches, transparent from E1 to Q3 (while clk_b is high). Their enables (response valid, drop,
+            # av_push, the write pointer) all come from flip-flops, so they have settled before E1; the redirect
+            # (late, from the execute stage) is left out: a word written into an entry that a redirect empties is
+            # never used. A word written in the window is counted at the next edge, so the execute stage only uses it
+            # once the latch has closed: no bypass. The data must be stable from E1 to Q3: the bus interface's
+            # response is loaded at E1 (and holds until the next E1), the AV flag comes from clk_a flip-flops.
+            # The enable's last gate is an explicit library AND2 with clk_b on one input (cells.LatchEnable).
             for i in range(n):
-                we = latch_enable(self.clk, (rsp_keep | av_push) & (wr_ptr == i), drive=2)
+                we = latch_enable(self.clk_b, (rsp_keep | av_push) & (wr_ptr == i), drive=2)
                 words[i] <<= HighLatch(self.bus_rsp.data, we, reset_port=0)
-                avs[i] <<= HighLatch(av_n, we, reset_port=0)
+                avs[i] <<= HighLatch(av_push, we, reset_port=0)
         else:
             for i in range(n):
                 we = push & (wr_ptr == i)
-                words[i] <<= Reg(self.bus_rsp.data, clock_en=we)
-                avs[i] <<= Reg(av_push, clock_en=we)
+                words[i] <<= Reg(self.bus_rsp.data, clock_en=we & self.clk_en)
+                avs[i] <<= Reg(av_push, clock_en=we & self.clk_en)
         wr_ptr <<= Reg(Select(self.redirect, Select(push, wr_ptr, (wr_ptr + 1)[pbits-1:0]), 0))
         rd_ptr <<= Reg(Select(self.redirect, (rd_ptr + self.pop)[pbits-1:0], 0))
         count <<= Reg(Select(self.redirect, (count + push - self.pop)[3:0], 0))
