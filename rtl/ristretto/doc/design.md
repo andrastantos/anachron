@@ -253,11 +253,41 @@ the divider as written (the previous implementation, inside `bus_if.py`, returne
 every 129 cycles; benchmark cycle counts moved slightly with the exact period). The DMA test checks the rate: one
 refresh per 128 cycles within 2%.
 
+## Timer
+
+The timer (`rtl/timer.py`, parameter `timer`, default on). Its only documentation is three lines of
+`cpu_espresso/csr_summary.rst`; Espresso's `apb_timer.py` filled in the rest, and where the two disagree Ristretto
+does what Espresso does:
+
+- A 32-bit counter counts up every cycle from 0 to the limit and starts again at 0 (it reaches the limit every
+  limit + 1 cycles); writing the limit restarts it at 0 (code).
+- While enabled, reaching the limit sets the interrupt pending bit (write 1 to clear), which is ORed into the
+  core's interrupt request (code: Espresso's top level ORs it with `n_int`).
+- CSRs (SCHEDULER mode only), all reset to 0: `0x0400` `timer_val_limit` (write: limit; read: current count),
+  `0x0401` `timer_int_status` (bit 0 pending, W1C), `0x0402` `timer_ctrl` (bit 0 enabled).
+
+Discrepancies between the documentation and Espresso (Ristretto follows Espresso):
+- `timer_ctrl` bit 0 is documented as "when set, timer is enabled"; in Espresso the counter runs regardless and the
+  bit only gates the interrupt (the tick that sets the pending bit).
+- The register names: documented `timer_val_limit` / `timer_int_status`, in Espresso's code `timer_cnt_limit` /
+  `timer_int_stat` (Ristretto uses the documented names; no behaviour depends on them).
+- Not a disagreement, but undocumented: Espresso decodes only CSR address bits 15..8 and 1..0, so its timer answers
+  at every address `0x04xx` (aliases), with a fourth, empty register at offset 3. Ristretto decodes the three
+  documented addresses exactly; other `0x04xx` addresses are unknown CSRs, as anywhere else.
+- Implied by the documented reset values, not stated: with the limit at 0 the count stays 0 and an enabled timer
+  interrupts every cycle, so software sets the limit before enabling.
+
+Tested by `tests/timer.s` (run by `tb/selftest.py`, without the ISS comparison: the ISS doesn't know these CSRs):
+reset values, counting below the limit and the restart by a limit write, the wrap, no interrupt while disabled,
+`woi` woken by the interrupt and the W1C clear, and an interrupt in TASK mode (an endless task loop ends with
+`exc_hwi`: the first test of the core's interrupt path).
+
 ## CSRs and system
 
 `csr_ecause`, `csr_eaddr`, the four protection registers, `bus_if_cfg_reg`, `csr_mach_arch`, `csr_capability`.
-An extension port (address, strobes, data, "claimed"): the DMA controller's CSRs (see "DMA"); a timer or
-event counters would attach there too (not implemented). `n_int` is
+An extension port (address, strobes, data, "claimed"): the DMA controller's and the timer's CSRs (each block
+gets its own copy of the port, and their read data and claims are ORed); event counters would attach there too (not
+implemented). `n_int` is
 synchronized with two flip-flops, and so is the reset: every register resets synchronously, so `rst` must meet
 setup and hold like data and reach all registers in the same cycle; the two flip-flops (without reset) delay its
 assertion and release by two cycles, and everything else resets from their output (`trace_rst` for test benches).
@@ -294,8 +324,8 @@ latches (`*u_latch`), whose output must settle at the gate's AND within the low 
 `nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
 `queue_latches`, `clock_gating`, `load_latches` (the 1.5 µm structures: latch register file, latch fetch queue,
 clock-gated registers, latch load registers; all default on), `cas_delay` (delay cells before the CAS pins'
-falling edges, default 3), `dma_channels` (DMA controller, 0-4, default 4), `refresh` (refresh generator, default on;
-CLI arguments 9 and 10, independent of the build target). FPGA builds turn the five 1.5 µm structures off
+falling edges, default 3), `dma_channels` (DMA controller, 0-4, default 4), `refresh` (refresh generator, default on),
+`timer` (default on; CLI arguments 9, 10 and 11, independent of the build target). FPGA builds turn the five 1.5 µm structures off
 (`ristretto.py OUT.sv 8 4 0 0 0 0 0`): plain flip-flops on
 one clock, no library cells. `scripts/run_tests.sh` tests both configurations and checks that they run every program
 in the same number of cycles.
