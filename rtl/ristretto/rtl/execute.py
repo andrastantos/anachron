@@ -77,13 +77,15 @@ class Execute(GenericModule):
     retire_wr_data = Output(Data)
 
     def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True,
-                  clock_gating: bool = True, load_latches: bool = True, csr_latches: bool = True):
+                  clock_gating: bool = True, load_latches: bool = True, csr_latches: bool = True,
+                  mul_bits: int = 1):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
         self.rf_latches = rf_latches
         self.clock_gating = clock_gating
         self.load_latches = load_latches
         self.csr_latches = csr_latches      # configuration registers in latches (two-phase CSR writes always)
+        self.mul_bits = mul_bits            # multiplier bits per step: 32 / mul_bits steps (alu.py, mem_unit.py)
 
     def body(self):
         fd, fc, fb, fa = fields(self.w0)
@@ -126,8 +128,8 @@ class Execute(GenericModule):
         rb = rf.rb_data
 
         # ---- units
-        mem = MemUnit(clock_gating=self.clock_gating, load_latches=self.load_latches)
-        alu = Alu(has_shift=self.has_shift)
+        mem = MemUnit(clock_gating=self.clock_gating, load_latches=self.load_latches, mul_bits=self.mul_bits)
+        alu = Alu(has_shift=self.has_shift, mul_bits=self.mul_bits)
         alu.w0 <<= self.w0
         alu.dec <<= d
         alu.ra <<= ra

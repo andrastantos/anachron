@@ -22,7 +22,8 @@ typical corner), so Ristretto spends logic depth instead of registers.
   - loads and stores (the address is registered in the first cycle; protection check, translation and the bus
     access follow; a load writes `$rD` when its data arrives),
   - `$pc <- mem32[…]`, `call mem32[…]`,
-  - multiply (iterative, 1 bit per cycle, reusing the memory unit's address and data registers),
+  - multiply (iterative, `mul_bits` bits per cycle, default 4: 9 cycles; reusing the memory unit's address and
+    data registers and the shared adder; see "Multiplier"),
   - `woi` (waits for an interrupt).
 - Taken branches, `stm`, exceptions: X pops the instruction, sets the new PC and flushes the queue; fetch restarts
   at the target in the next cycle.
@@ -353,6 +354,32 @@ Timing constraints (`scripts/ristretto.sdc`): paths from the data latches (regis
 two-cycle paths (a latch's new value is first used in the next cycle), but not paths from the clock gates' own
 latches (`*u_latch`), whose output must settle at the gate's AND within the low phase.
 
+## Multiplier
+
+Iterative, most significant bits first: each step does acc = 2^k acc + x * (the top k bits of y), y <<= k, with
+k = `mul_bits` (default 4), so a multiply takes 32/k steps after its decode cycle (9 cycles with k = 4; 33 with
+k = 1, the previous design). The accumulator and the multiplier y are the memory unit's address and data registers,
+x is read from the register file in every step (the instruction stays at the head of the queue). The shifted
+accumulator and the k partial products (x AND one bit of the digit, shifted) go through a carry-save tree of 3:2
+compressors to two operands, which the ALU's shared adder adds: one carry chain per step, as with k = 1. (Building
+the partial product with its own adder, then accumulating, put two carry chains in series and failed the slow
+corner by 10-18 ns for every k > 1.)
+
+Measured (2026-12-03; opt kernels against k = 1, area typical; all sizes meet timing at both corners):
+
+| k | Cycles per multiply | Area (flat) | Per-module total | Opt kernel cycles, geomean / total | Slow/large slack |
+|---|---|---|---|---|---|
+| 1 | 33 | 26.46 mm², 84,132 transistors | 30.35 mm² | - | +13.8 ns |
+| 2 | 17 | 26.92, 85,415 | 30.80 | -6.1% / -4.2% | +12.3 ns |
+| **4** | **9** | **27.99, 87,684** | **31.48** | **-9.5% / -6.3%** | +7.9 ns |
+| 8 | 5 | 29.15, 91,157 | 33.20 | -10.8% / -7.2% | +12.2 ns |
+| 16 | 3 | 31.38, 97,042 | 35.31 | -11.5% / -7.6% | +5.8 ns |
+| 32 | 2 | 33.61, 103,106 | 37.74 | -11.7% / -7.7% | +3.9 ns |
+
+With k = 4: `fir_q15` -43%, `bitops` -27%, `matmul` -20%, `int64` -19%; Ristretto takes 21.6% fewer cycles than
+Espresso (13.4% with k = 1). Beyond 4 bits the returns flatten (multiplies stop being the bottleneck). The flat
+totals vary by about ±0.5 mm² between synthesis runs; the per-module totals are steadier.
+
 ## Parameters
 
 `nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
@@ -360,7 +387,8 @@ latches (`*u_latch`), whose output must settle at the gate's AND within the low 
 clock-gated registers, latch load registers; all default on), `cas_delay` (delay cells before the CAS pins'
 falling edges, default 3), `dma_channels` (DMA controller, 0-4, default 4), `refresh` (refresh generator, default on),
 `timer` (default on; CLI arguments 9, 10 and 11, independent of the build target), `csr_latches` (configuration
-registers in latches, default on, 12th argument; only with `load_latches`, so FPGA builds keep flip-flops). FPGA builds turn the five 1.5 µm structures off
+registers in latches, default on, 12th argument; only with `load_latches`, so FPGA builds keep flip-flops),
+`mul_bits` (multiplier bits per step: 1, 2, 4, 8, 16, 32; default 4; 13th argument; the same in every build). FPGA builds turn the five 1.5 µm structures off
 (`ristretto.py OUT.sv 8 4 0 0 0 0 0`): plain flip-flops on
 one clock, no library cells. `scripts/run_tests.sh` tests both configurations and checks that they run every program
 in the same number of cycles.

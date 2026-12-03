@@ -51,9 +51,10 @@ class MemUnit(GenericModule):
     load_word = Output(Data)
     mul_done = Output(logic)
 
-    def construct(self, clock_gating: bool = True, load_latches: bool = True):
+    def construct(self, clock_gating: bool = True, load_latches: bool = True, mul_bits: int = 1):
         self.clock_gating = clock_gating
         self.load_latches = load_latches
+        self.mul_bits = mul_bits          # multiplier bits per step (alu.py)
 
     def body(self):
         d = self.dec
@@ -98,9 +99,10 @@ class MemUnit(GenericModule):
                                  load_word,
                                  load_word)
 
-        # multiply: MSB first, acc = 2 acc + (y[31] ? x : 0), y <<= 1, 32 steps
+        # multiply: MSB first, acc = 2^k acc + x * y[31:32-k], y <<= k, 32 / k steps (k = mul_bits)
+        k = self.mul_bits
         mul_cnt = Wire(Unsigned(5))
-        self.mul_done <<= in_mul & (mul_cnt == 31)
+        self.mul_done <<= in_mul & (mul_cnt == 32 // k - 1)
 
         # Registers that hold their value unless loaded (cells.ClockEnable: clock-gated, no hold multiplexers, with
         # clock_gating; clock enables without).
@@ -112,7 +114,7 @@ class MemUnit(GenericModule):
             SelectFirst(
                 to_mem, self.rb,
                 to_mul, self.op_y,
-                in_mul, concat(mdata[30:0], "1'b0"),
+                in_mul, concat(mdata[31 - k:0], f"{k}'b0") if k < 32 else mdata,
                 default_port=concat(mdata[31:16], rsp)))                 # in_mem & bus_rsp.valid
         mul_cnt <<= Reg(Select(in_mul, 0, (mul_cnt + 1)[4:0]))
         mbeat <<= Reg(Select(to_mem, Select(in_mem, 0, (mbeat + accept)[1:0]), 0))

@@ -47,7 +47,7 @@ class Alu(GenericModule):
     dec = Input(DecodeIf)
     ra = Input(Data)
     rb = Input(Data)
-    in_mul = Input(logic)                # multiply step: acc = 2 acc + (y[31] ? x : 0)
+    in_mul = Input(logic)                # multiply step: acc = 2^k acc + x * (y[31:32-k]), k = mul_bits
     mul_acc = Input(Data)
     mul_y = Input(Data)
 
@@ -57,8 +57,10 @@ class Alu(GenericModule):
     logic_res = Output(Data)
     shift_res = Output(Data)
 
-    def construct(self, has_shift: bool = True):
+    def construct(self, has_shift: bool = True, mul_bits: int = 1):
         self.has_shift = has_shift
+        assert mul_bits in (1, 2, 4, 8, 16, 32)
+        self.mul_bits = mul_bits          # multiplier bits per step: 32 / mul_bits steps
 
     def body(self):
         d = self.dec
@@ -92,14 +94,41 @@ class Alu(GenericModule):
         mem_base = Select(tiny_mem, Select(a_f, ra, 0), ra)
         tiny_ofs = concat(sext(self.w0[7:1], 7)[29:0], "2'b00")
         mem_ofs = Select(tiny_mem, Select(fc == 0xf, 0, e), tiny_ofs)
+        # multiply step with k = mul_bits > 1: the shifted accumulator and the k partial products (x AND one bit of
+        # the multiplier's top digit, shifted) go through a carry-save tree of 3:2 compressors to two operands, which
+        # the shared adder adds: one carry chain per step, as with k = 1 (an adder for the partial product followed
+        # by the accumulating one was two chains in series: too slow at the slow corner)
+        k = self.mul_bits
+        if k > 1:
+            def sel(bit, v):
+                return Select(bit, 0, v)
+            ops = [concat(self.mul_acc[31 - k:0], f"{k}'b0")] if k < 32 else []
+            for j in range(k):
+                b = self.mul_y[31 - k + 1 + j] if k < 32 else self.mul_y[j]
+                pp = concat(op_x[31 - j:0], f"{j}'b0") if j else op_x
+                w = Wire(Data)
+                w <<= sel(b, pp)
+                ops.append(w)
+            while len(ops) > 2:
+                nxt = []
+                while len(ops) >= 3:
+                    a, b, c = ops.pop(0), ops.pop(0), ops.pop(0)
+                    s = Wire(Data)
+                    s <<= a ^ b ^ c
+                    cy = Wire(Data)
+                    cy <<= concat(((a & b) | (a & c) | (b & c))[30:0], "1'b0")
+                    nxt += [s, cy]
+                nxt += ops
+                ops = nxt
+            mul_x, mul_y = ops
         adder = Adder()
         adder.x <<= SelectFirst(
-            self.in_mul, concat(self.mul_acc[30:0], "1'b0"),
+            self.in_mul, (concat(self.mul_acc[30:0], "1'b0") if k == 1 else mul_x),
             d.is_mem, mem_base,
             d.is_cmp, rb,
             default_port=op_x)
         adder.y <<= SelectFirst(
-            self.in_mul, Select(self.mul_y[31], 0, op_x),
+            self.in_mul, (Select(self.mul_y[31], 0, op_x) if k == 1 else mul_y),
             d.is_mem, mem_ofs,
             d.is_cmp, ra,
             default_port=op_y)

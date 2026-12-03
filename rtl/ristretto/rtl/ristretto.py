@@ -38,7 +38,8 @@ class BrewV1Top(GenericModule):
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7,
                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
                   clock_gating: bool = True, load_latches: bool = True, cas_delay: int = 3,
-                  dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True):
+                  dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True,
+                  mul_bits: int = 4):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -57,6 +58,7 @@ class BrewV1Top(GenericModule):
         # configuration registers in latches (cells.ClockEnable.cfg_latch), with the other 1.5 um latch structures
         # (load_latches): FPGA builds keep flip-flops. CSR writes are two-phase in both (execute.py)
         self.csr_latches = csr_latches and load_latches
+        self.mul_bits = mul_bits            # multiplier bits per step (1: 33-cycle multiplies)
         # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False, cas_delay 0 (plain
         # flip-flops, no library cells)
 
@@ -72,7 +74,8 @@ class BrewV1Top(GenericModule):
                     cfg_latches=self.csr_latches)
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
-                     clock_gating=self.clock_gating, load_latches=self.load_latches, csr_latches=self.csr_latches)
+                     clock_gating=self.clock_gating, load_latches=self.load_latches, csr_latches=self.csr_latches,
+                     mul_bits=self.mul_bits)
 
         self.dram <<= bus.dram
         bus.fetch_req <<= fetch.bus_req
@@ -193,4 +196,6 @@ if __name__ == "__main__":
         kw["timer"] = args[10] != "0"
     if len(args) > 11:
         kw["csr_latches"] = args[11] != "0"
+    if len(args) > 12:
+        kw["mul_bits"] = int(args[12])
     gen(args[0] if args else "ristretto.sv", **kw)
