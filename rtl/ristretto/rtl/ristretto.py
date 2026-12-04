@@ -111,7 +111,7 @@ class BrewV1Top(GenericModule):
         # CAS1 rises): the core's reset is active only where clk_en is (E0; always with gated clocks)
         rst = Wire(logic)
         rst <<= rst_sync & clk_en
-        bus = BusIf(nram_base=self.nram_base, refresh=self.refresh, cfg_latches=self.csr_latches)
+        bus = BusIf(nram_base=self.nram_base, refresh=self.refresh, cfg_latches=self.csr_latches, gating=self.clock_gating)
         bus.clk16 <<= self.clk
         bus.phase <<= ph.phase
         fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)

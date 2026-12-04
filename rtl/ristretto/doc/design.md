@@ -163,7 +163,8 @@ data at Q1 and Q3, a quarter cycle (31 ns) from every strobe edge:
 - Write data: the low byte at Q1 (CAS0 falls at E1), the high byte at Q3 (CAS1 falls at E0), from one falling-edge
   register. A 16-bit non-DRAM write's byte selection comes from state registers only (it used the combinational
   next-cycle strobe, which depends on `n_wait` and the reset and is too slow for the quarter cycle to Q1).
-- Read data is sampled on the pin clock where its CAS rises: the low byte at E0 (`din_low`), the high byte at E1.
+- Read data is sampled where its CAS rises: the low byte at E0 (`din_low`, behind a clock gate on the pin clock), the
+  high byte at E1 (`rsp_data`, on `clk_b`).
 
 With the 8 MHz clock the column address and the write data changed at the edge on which their CAS fell (no clock
 edge falls between the two CAS pulses of a double-pumped bus), and three delay cells in front of each CAS fall
@@ -190,14 +191,18 @@ delay cells; slow corner):
 clock (40/60 takes ~6 ns off them); the core itself no longer depends on any duty cycle.
 
 **Read path.** A DRAM beat's low byte is sampled at the end of its column cycle C (`din_low`, E0), the high byte in
-the middle of C+1 (CAS1 falls at the start of C+1). The response register `rsp_data` is a pin-clock register loaded at
-E1 of C+1, from `din_low` and the high-byte pins directly (non-DRAM beats: from `din_low` and `nr_din_high`, both
+the middle of C+1 (CAS1 falls at the start of C+1). The response register `rsp_data` is loaded at E1 of C+1 (on
+`clk_b`; FPGA builds: the pin clock with an enable), from `din_low` and the high-byte pins directly (non-DRAM beats: from `din_low` and `nr_din_high`, both
 loaded by the end of C), and the response is valid in C+1. Its consumers:
 - the fetch queue's latches, open from E1 to Q3 of C+1: the data arrives as they open and stays until E1 of C+2;
   a fetched word can be decoded in C+2;
 - the memory unit: load data into the register file's write register, `mdata` (first half of a 32-bit load) and the
-  PC (memory-indirect jumps) at the end of C+1, half-cycle paths. The pin-clock register changes only at E1, so `clk_a`
-  never samples it at the edge it changes (no hold check from the pin clock to `clk_a`).
+  PC (memory-indirect jumps) at the end of C+1, half-cycle paths. It changes only at E1, so `clk_a` never samples it
+  at the edge it changes.
+
+`din_low` and `nr_din_high` are behind clock gates on the pin clock (enabled at E0), not on `clk_a`: the DRAM holds
+the data only until its CAS has risen (t_OFF may be 0), and a gate on `clk_a` sits behind `clk_a`'s tree, two levels
+deeper than the CAS pins' clock: there the core needed the data 0.7 ns after CAS rose (typical).
 The beat's byte enables are held in a register (`rsp_be`) for C+1, where `byte_en` already shows the next beat's.
 Before (2026-12-01) the response was a rising-edge register loaded at the end of C+1 and valid in C+2, and the queue
 kept a falling-edge copy of it: every read was a cycle longer, and 24 more flip-flops. The change saves a cycle on
@@ -398,6 +403,12 @@ registers reset synchronously. With `clock_gating=False`, `reg()` is an ordinary
 When introduced (246 bits behind 10 gates, before the copy registers went): about 0.73 mm² of multiplexers saved,
 the gates cost 0.07 mm² (core 23.33 → 22.33 mm² typical, 23.81 → 23.02 slow). The gated flip-flops see the clock
 ~2.2 ns late, which tightens hold on paths into them from ungated flip-flops (worst +1.4 ns typical).
+The bus interface's request registers followed on 2026-12-04 (`BusIf(gating=)`): those loaded at the start of a bus
+cycle (row, bank, wait states, access kind, DMA channel and tc: 22 bits, reset by `brst`) and at each accepted beat
+(column, byte enables, write data: 29 bits, reset by `drst`) behind one gate each, the read registers `din_low` and
+`nr_din_high` (8 bits each) behind gates on the pin clock (see "Read path"), and `rsp_data` (16 bits) on `clk_b`
+(it loaded at every E1): about 0.22 mm² saved (typical). Left with multiplexers: groups of 1-2 bits (`owner`, `rnw`,
+`drive_data`), where a gate costs more than it saves.
 
 `ce.latch(d)` makes a latch instead (`load_latches=True`, the default; otherwise it is `reg()`): open from E1 to Q3 of
 the cycles the enable is 1, through one shared `LatchEnable` cell. That only suits a register that no logic reads in

@@ -231,15 +231,17 @@ class ClockEnable:
         self.gclk = None
         self.latch_en = None
 
-    def reg(self, d):
+    def reg(self, d, **kw):
+        """kw: further Reg arguments (reset_port=, reset_value_port=); the reset must be the object's `rst`, as the
+        gate opens for it."""
         if not self.gating:
-            return Reg(d, clock_en=self.en & self.clk_en)
+            return Reg(d, clock_en=self.en & self.clk_en, **kw)
         if self.gclk is None:
             g = ClockGate(drive=self.drive)
             g.clk <<= self.clk
             g.en <<= self.en | self.rst
             self.gclk = g.gclk
-        return Reg(d, clock_port=self.gclk)
+        return Reg(d, clock_port=self.gclk, **kw)
 
     def latch(self, d):
         """Like reg(), but a latch where `latches` is set: open from E1 to Q3 of the cycles `en` is 1 (one
