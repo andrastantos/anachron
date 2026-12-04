@@ -2,7 +2,7 @@
 # synth15.sh [OUTDIR]: generate Ristretto and synthesize it on the 1.5 um library (../../../pdk_15, see its README):
 # cell area, flip-flops and latches, the worst slack for each wire-load model (8 MHz core: a 62.5 ns pin clock, from
 # which scripts/ristretto.sdc derives the core's clk_a and clk_b), hold with propagated clocks, the latch enable check,
-# the DRAM strobe check (check_strobes.py) and the DRAM pin timing (io_timing.sh). Default OUTDIR: build/synth15.
+# clock trees, the DRAM strobe check (check_strobes.py) and the DRAM pin timing (io_timing.sh). Default OUTDIR: build/synth15.
 # ARGS: ristretto.py's arguments after the output file (default: none, the defaults). LIB=... for another corner.
 set -e
 R=$(cd "$(dirname "$0")/.." && pwd); B=$R/build; K=$R/../../../pdk_15
@@ -10,7 +10,9 @@ OUT=$(realpath -m ${1:-$B/synth15})
 mkdir -p $OUT
 (cd $OUT && python3 $R/rtl/ristretto.py ristretto.sv $ARGS > gen.log 2>&1)
 sed -e '/^[[:space:]]*initial [^;]*<=[^;]*;[[:space:]]*$/d' $OUT/ristretto.sv > $OUT/ristretto-clean.sv
-EXTRA_SDC=$R/scripts/ristretto.sdc $K/scripts/synth15.sh $OUT/ristretto-clean.sv BrewV1Top $OUT 62.5 40
+# clock trees (pdk_15/scripts/clock_tree.py) on every net driving more than 16 clock pins, and on clk_b (gate_b's
+# output), which mostly drives the latch enable gates
+CTS=1 CTS_NETS=gate_b.u_and/z EXTRA_SDC=$R/scripts/ristretto.sdc $K/scripts/synth15.sh $OUT/ristretto-clean.sv BrewV1Top $OUT 62.5 40
 grep -E 'dfnt1v0x2|lant1' $OUT/area.txt
 grep -h 'wire load\|^wns' $OUT/sta-none.log $OUT/sta-small.log $OUT/sta-medium.log $OUT/sta-large.log
 grep -h 'worst slack' $OUT/sta-hold-*.log | sed 's/^/hold (propagated clocks): /'

@@ -40,16 +40,21 @@ ANDed with `clk_en` (a reset held through a cycle would otherwise also act at it
 1.5 µm build `clk_en` is 1.
 
 Static timing (`scripts/ristretto.sdc`): the pin clock is created on `clk` (62.5 ns), `clk_a` and `clk_b` are
-generated clocks at the gates' AND cells (edges 1 2 5 and 3 4 7 of the pin clock). This flow builds no clock tree, so
-each gate drives the clock pins of its domain itself (`clk_a`: ~1,300) and its delay into that load (tens of ns) would
-stand for a tree that isn't there: the gates' clock arc is assigned the delay and slew of a buffered tree
-(`ristretto_clk_insertion` 2.5 ns, `_slew` 1 ns), comparable to the old build's port clock (which OpenSTA drives
-ideally). Clock propagation stops at every clock gate's latch output (its enable is no clock: otherwise OpenSTA takes
+generated clocks at the gates' AND cells (edges 1 2 5 and 3 4 7 of the pin clock), and all clocks are propagated, in
+the setup runs too. Yosys builds no clock tree, so `scripts/synth15.sh` adds one to the netlist before timing it
+(`CTS=1` of `pdk_15/scripts/synth15.sh`, `pdk_15/scripts/clock_tree.py`): every net driving more than 16 clock pins
+(flip-flop clocks, latch enables) and `clk_b` (gate_b's output, which mostly drives the latch enable ANDs) gets a
+balanced buffer tree, at most 16 loads per buffer, each buffer the smallest whose maximum load is four times its
+load under the large wire load. 110 buffers (0.28 mm²): `clk_a` 312 loads, 2 levels and 22 buffers; the pin clock,
+`clk_b`, the 32-latch register-file and DMA enables and the clock-gated groups over 16 bits one level each. Until
+2026-12-04 the gates drove their whole domain themselves and STA assigned their clock arc a 2.5 ns delay and 1 ns slew
+in place of a tree, but OpenSTA still added the net's load after the arc (`clk_a` reached its flip-flops 8.7 ns after
+`clk` at the typical corner, against ~3-4 ns through the tree). Clock propagation stops at every clock gate's latch output (its enable is no clock: otherwise OpenSTA takes
 the path through the latch and the AND's enable input as the gated clock's latest arrival, ~25 ns late at the slow
 corner). The latch enable check runs with the three clock nets (`clk`, `clk_a`, `clk_b`;
 `pdk_15/scripts/check_latch_enables.py` takes several).
 
-Result (typical / slow corner, against the last 8 MHz build): 670 → 630 flip-flops, 928 → 930 latches (the two gates'),
+Result at the change (typical / slow corner, against the last 8 MHz build; before the clock trees): 670 → 630 flip-flops, 928 → 930 latches (the two gates'),
 27.81 → 27.51 mm² and 87,895 → 86,685 transistors typical, 28.60 → 27.97 mm² and 88,727 → 87,277 slow; setup met at
 both corners and every wire load (core min. period 88.7 / 114.8 ns, large wire load), hold +1.7 / +2.2 ns with
 propagated clocks; every program runs the same cycles. A first version divided the pin clock by two
@@ -174,18 +179,21 @@ edge falls between the two CAS pulses of a double-pumped bus), and three delay c
 are generated clocks of the pin clock's rising edges (the non-DRAM strobe's input of `CasGate` disabled in them); read
 data is constrained from CAS falling, the address and write data against it (setup and hold), t_AA and t_RAC through
 a measured core input delay. `io_timing.sh` prints the largest DRAM parameters the netlist allows, at the core's pins
-(pad and board delays are SDC parameters). Large wire load, typical / slow corner, against the last 8 MHz build (3
-delay cells; slow corner):
+(pad and board delays are SDC parameters), each the worst over the capturing clocks' path groups (until 2026-12-04 it
+took the first group OpenSTA printed, which overstated t_RAC: 116.5 / 115.7 ns reported, 109.8 / 105.9 real). Large
+wire load, typical / slow corner, with the clock trees, before them (corrected), and the last 8 MHz build (3 delay
+cells; slow corner):
 
-| | 16 MHz pin clock | 8 MHz, 3 delay cells (slow) |
-|---|---|---|
-| t_CAC <= | 54.9 / 51.4 | 42.4 |
-| t_AA <= | 82.0 / 79.0 | 51.7 |
-| t_RAC <= | 116.5 / 115.7 | 118.4 |
-| t_ASC <= | 25.9 / 23.9 | 8.1 |
-| t_CAH <= | 32.1 / 32.4 | 50.5 |
-| t_DS <= | 31.7 / 31.9 | 9.4 |
-| t_DH <= | 30.8 / 30.6 | not checked |
+| | 16 MHz, clock trees | 16 MHz, assigned clock delay | 8 MHz, 3 delay cells (slow) |
+|---|---|---|---|
+| t_CAC <= | 58.0 / 56.2 | 56.2 / 54.2 | 42.4 |
+| t_AA <= | 82.0 / 79.0 | 82.0 / 79.0 | 51.7 |
+| t_RAC <= | 115.9 / 114.1 | 109.8 / 105.9 | 118.4 |
+| t_OFF >= | -2.2 / -3.2 | -4.7 / -6.3 | |
+| t_ASC <= | 25.9 / 23.9 | 25.9 / 23.9 | 8.1 |
+| t_CAH <= | 32.1 / 32.4 | 32.1 / 32.4 | 50.5 |
+| t_DS <= | 31.7 / 31.9 | 31.7 / 31.9 | 9.4 |
+| t_DH <= | 30.8 / 30.6 | 30.8 / 30.6 | not checked |
 
 (ns; t_ASC to t_DH are the largest the DRAM may require.) The quarter-cycle margins assume a 50% duty cycle of the pin
 clock (40/60 takes ~6 ns off them); the core itself no longer depends on any duty cycle.

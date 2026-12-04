@@ -43,7 +43,7 @@ EOF
 sta -no_init -no_splash -exit $TCL < /dev/null 2>&1 | awk -v lib="$(basename $LIB)" -v wl=$WL -v period=$PERIOD '
   /^param/ { p[$2] = $3; next }
   /^== / { c = $2; next }
-  /\((MET|VIOLATED)\)/ { if (!(c in s)) s[c] = $(NF-1) + 0 }
+  /\((MET|VIOLATED)\)/ { v = $(NF-1) + 0; if (!(c in s) || v < s[c]) s[c] = v }     # the worst over path groups
   function m(a, b) { return a < b ? a : b }
   END {
     printf "%s, wire load %s, clk period %s ns (DRAM pins: pad_out %g, pad_in %g, addr_skew %g ns)\n", lib, wl, period, p["pad_out"], p["pad_in"], p["addr_skew"]
