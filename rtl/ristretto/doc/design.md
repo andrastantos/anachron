@@ -202,6 +202,45 @@ cells; slow corner):
 (ns; t_ASC to t_DH are the largest the DRAM may require.) The quarter-cycle margins assume a 50% duty cycle of the pin
 clock (40/60 takes ~6 ns off them); the core itself no longer depends on any duty cycle.
 
+**DRAM margins with pads** (2026-12-04). The numbers above are at the core's pins. `scripts/dram_margins.sh SYNTH_DIR
+[CORNER] [CONFIG] [FN]` adds estimated pad and board delays: pdk_15's `scripts/pad_delays.py` simulates an output pad
+(four tapered inverters ending in an n FN / p 2·FN µm stage, default 400, a 24 mA-class driver of the period; 2 pF of
+pad, 8 nH of package, 10 nH of trace) into the DRAM load, and an input pad (ESD and a receiver, 1.1 / 1.4 ns), and
+`io_timing.sh` times the netlist with them. Delays are to the DRAM pin crossing its TTL thresholds: the earliest
+(rising through 0.8 V, falling through 2.4 V) for hold-type checks, the latest for setup-type ones, each signal group
+separately (`ristretto_io.sdc` takes `ristretto_cas_fall_min/_max`, `_cas_rise_min`, `_ras_fall_max`, `_addr_min/_max`,
+`_dout_min/_max`, `_pad_in`; the old `ristretto_pad_out` / `_addr_skew` remain as their defaults). No output rings
+across a threshold. Not modelled: ground bounce of simultaneously switching outputs, transmission-line effects of
+long traces, the board's own skews.
+
+Loads (pF) for 256-kbit parts (KM41256-class input capacitance: address and data in 5, RAS/CAS/WE 8, data out 7)
+plus traces: **worst**, two banks of 16 × 1-bit chips: CAS of a byte lane 143 (16 chips), RAS 143, address 180
+(32 chips), a data bit 34; **light**, two banks of 4 × 4-bit chips: 42, 42, 55, 24. Pad delays (worst, 400 µm, slow
+corner): CAS falling 8.7-13.8 ns, rising from 5.8 ns, address 6.5-16.5 ns, data out 4.0-6.0 ns. The largest DRAM
+parameters Ristretto allows at the DRAM's pins (large wire load; ns; pdk_15 library with nrd/nrs):
+
+| | worst, 400 µm (tt / ss) | light, 400 µm (tt / ss) | worst, 200 µm (ss) | at the core's pins (tt / ss) |
+|---|---|---|---|---|
+| t_CAC <= | 45.5 / **40.5** | 51.3 / **47.8** | 29.8 | 57.5 / 55.6 |
+| t_RAC <= | 104.4 / 99.4 | 110.2 / 106.7 | 88.8 | 116.4 / 114.6 |
+| t_CAH <= | 25.8 / 25.1 | 30.2 / 30.1 | 20.5 | 32.1 / 32.4 |
+| t_DH <= | 23.0 / 20.8 | 28.6 / 27.9 | 12.9 | 30.8 / 30.6 |
+| t_ASC <= | 20.2 / 16.3 | 24.2 / 21.6 | 9.5 | 26.0 / 24.0 |
+| t_DS <= | 34.3 / 34.6 | 31.7 / 31.7 | 35.6 | 31.7 / 31.9 |
+| t_OFF >= | -7.6 / -10.3 | -6.5 / -8.6 | -15.8 | -2.2 / -3.2 |
+
+Against typical page-mode 256-kbit parts (from memory of KM41256-class datasheets, to be checked against real ones:
+t_CAC 40 / 50 / 60 / 75 ns and t_RAC 80 / 100 / 120 / 150 ns for -80 / -10 / -12 / -15, t_CAH and t_DH about
+15 / 20 / 25 / 30 ns; t_ASC, t_DS and t_OFF min 0) at 8 MHz: in the worst configuration only -80 parts fit (t_CAC
+40 against 40.5); -10 parts miss t_CAC by 9.5 ns and t_RAC by 0.6 ns. In the light one -10 parts miss t_CAC by 2.2 ns.
+t_CAC is the limit: CAS is low for half a cycle and the data is sampled where it rises, so the CAS output pad, the
+input pad and ~7 ns in the core all come out of 62.5 ns; t_RAC has a whole cycle. Scaling the half cycle, -10 parts
+need about 6.9 MHz in the worst configuration and 7.7 MHz in the light one (-12: 6.1 MHz worst). Ways to win t_CAC
+back, none taken yet: sample the read data a few ns after the core's CAS edge (the data stays valid at the core's
+pins until the CAS rise reaches the DRAM plus t_OFF plus the input pad: the t_OFF margin is -10 ns at the slow
+corner, so a capture clock delayed by 5-8 ns would be safe and gain that much); buffer the address and strobes on the
+board (as large DRAM arrays did; about the light configuration's numbers, minus the buffer's delay); or stronger pads.
+
 **Read path.** A DRAM beat's low byte is sampled at the end of its column cycle C (`din_low`, E0), the high byte in
 the middle of C+1 (CAS1 falls at the start of C+1). The response register `rsp_data` is loaded at E1 of C+1 (on
 `clk_b`; FPGA builds: the pin clock with an enable), from `din_low` and the high-byte pins directly (non-DRAM beats: from `din_low` and `nr_din_high`, both

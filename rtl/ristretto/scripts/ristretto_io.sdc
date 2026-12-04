@@ -18,15 +18,29 @@
 #   ristretto_t_ds     write data setup to CAS falling
 #   ristretto_t_dh     write data hold after CAS falling
 #   ristretto_t_off    DRAM output hold after CAS rises (min of t_OFF / t_OH)
-#   ristretto_pad_out  core output pin -> DRAM pin (output pad + board), for CAS and RAS
-#   ristretto_addr_skew  extra delay of the address and data-out pins over CAS (heavier load), may be negative
-#   ristretto_pad_in   DRAM pin -> core input pin (board + input pad)
 #   ristretto_din_setup  core delay from the data pins into the sampling flip-flops plus their setup (used only by the
 #                      t_AA and t_RAC checks, which go through the DRAM from an output to an input)
+# Pad and board delays, from the core's pin to the DRAM's pin (output pad, package, board, the DRAM inputs' load) or
+# back (input pad), each as the earliest (_min) and latest (_max) time the DRAM can see the edge: for TTL-level DRAM
+# inputs, a rising edge is seen from V_IL (0.8 V, earliest) to V_IH (2.4 V, latest), a falling one from V_IH to V_IL.
+#   ristretto_cas_fall_min / _max   CAS falling
+#   ristretto_cas_rise_min          CAS rising (the read data's hold, t_OFF, starts there)
+#   ristretto_ras_fall_max          RAS falling
+#   ristretto_addr_min / _max       address, either edge
+#   ristretto_dout_min / _max       write data, either edge
+#   ristretto_pad_in                DRAM data pin -> core input pin
+# Shorthand (the defaults of the above): ristretto_pad_out for every strobe delay, ristretto_addr_skew for the address
+# and write data's extra delay over it (heavier load; may be negative).
 foreach {v d} {ristretto_t_cac 50 ristretto_t_aa 100 ristretto_t_rac 100 ristretto_t_asc 0 ristretto_t_cah 15
                ristretto_t_ds 0 ristretto_t_dh 15 ristretto_t_off 0 ristretto_pad_out 0 ristretto_addr_skew 0
                ristretto_pad_in 0 ristretto_din_setup 3.7} {
   if {![info exists $v]} { set $v $d }
+}
+foreach v {cas_fall_min cas_fall_max cas_rise_min ras_fall_max} {
+  if {![info exists ristretto_$v]} { set ristretto_$v $ristretto_pad_out }
+}
+foreach v {addr_min addr_max dout_min dout_max} {
+  if {![info exists ristretto_$v]} { set ristretto_$v [expr {$ristretto_pad_out + $ristretto_addr_skew}] }
 }
 
 foreach c {u_cas0 u_cas1} {
@@ -40,8 +54,8 @@ set_propagated_clock [all_clocks]
 # ---- read data: valid t_CAC after its CAS falls, sampled where that CAS rises (low byte at E0, high byte at E1; the
 # next rising edge of clk after each fall); held t_OFF after the CAS rises, which is the sampling edge.
 set ristretto_din [get_ports dram_data_in*]
-set ristretto_in_max [expr {$ristretto_pad_out + $ristretto_t_cac + $ristretto_pad_in}]
-set ristretto_in_min [expr {$ristretto_pad_out + $ristretto_t_off + $ristretto_pad_in}]
+set ristretto_in_max [expr {$ristretto_cas_fall_max + $ristretto_t_cac + $ristretto_pad_in}]
+set ristretto_in_min [expr {$ristretto_cas_rise_min + $ristretto_t_off + $ristretto_pad_in}]
 set_input_delay -clock cas0 -clock_fall -max $ristretto_in_max $ristretto_din
 set_input_delay -clock cas1 -clock_fall -max $ristretto_in_max -add_delay $ristretto_din
 set_input_delay -clock cas0 -min $ristretto_in_min -add_delay $ristretto_din
@@ -49,22 +63,25 @@ set_input_delay -clock cas1 -min $ristretto_in_min -add_delay $ristretto_din
 
 # ---- column address: from Q1 (set up a quarter before CAS0 falls at E1, held a quarter after the previous beat's
 # CAS1 fell at E0). The row comes from core-clock registers at E0, never while a CAS1 falls there (a row-phase cycle
-# follows an idle or precharge cycle).
+# follows an idle or precharge cycle). At the DRAM: the latest address against the earliest CAS fall (setup), the
+# earliest address change against the latest CAS fall (hold).
 set ristretto_addr [get_ports dram_addr*]
 foreach c {cas0 cas1} {
-  set_output_delay -clock $c -clock_fall -max [expr {$ristretto_t_asc + $ristretto_addr_skew}] -add_delay $ristretto_addr
-  set_output_delay -clock $c -clock_fall -min [expr {-$ristretto_t_cah + $ristretto_addr_skew}] -add_delay $ristretto_addr
+  set_output_delay -clock $c -clock_fall -max [expr {$ristretto_t_asc + $ristretto_addr_max - $ristretto_cas_fall_min}] \
+    -add_delay $ristretto_addr
+  set_output_delay -clock $c -clock_fall -min [expr {-$ristretto_t_cah + $ristretto_addr_min - $ristretto_cas_fall_max}] \
+    -add_delay $ristretto_addr
 }
 set_false_path -hold -from [get_clocks clk_a] -through $ristretto_addr -to [get_clocks cas1]
 
 # t_AA: the column address (Q1) to the low byte's sampling edge (E0 of the next cycle: the second rising edge of clk
 # after Q1), as an output delay against that edge; t_RAC: RAS falls at E0, the first beat's low byte is sampled at
 # the next E0 (the second rising edge of clk).
-set_output_delay -clock clk -max [expr {$ristretto_pad_out + $ristretto_addr_skew + $ristretto_t_aa +
-                                        $ristretto_pad_in + $ristretto_din_setup}] -add_delay $ristretto_addr
+set_output_delay -clock clk -max [expr {$ristretto_addr_max + $ristretto_t_aa + $ristretto_pad_in +
+                                        $ristretto_din_setup}] -add_delay $ristretto_addr
 set_multicycle_path -setup 2 -through $ristretto_addr -to [get_clocks clk]
 set ristretto_ras [get_ports {dram_n_ras_a dram_n_ras_b}]
-set_output_delay -clock clk -max -fall [expr {$ristretto_pad_out + $ristretto_t_rac + $ristretto_pad_in +
+set_output_delay -clock clk -max -fall [expr {$ristretto_ras_fall_max + $ristretto_t_rac + $ristretto_pad_in +
                                               $ristretto_din_setup}] $ristretto_ras
 set_multicycle_path -setup 2 -through $ristretto_ras -to [get_clocks clk]
 
@@ -72,6 +89,8 @@ set_multicycle_path -setup 2 -through $ristretto_ras -to [get_clocks clk]
 # quarter after its CAS fell.
 set ristretto_dout [get_ports {dram_data_out[*]}]
 foreach c {cas0 cas1} {
-  set_output_delay -clock $c -clock_fall -max [expr {$ristretto_t_ds + $ristretto_addr_skew}] -add_delay $ristretto_dout
-  set_output_delay -clock $c -clock_fall -min [expr {-$ristretto_t_dh + $ristretto_addr_skew}] -add_delay $ristretto_dout
+  set_output_delay -clock $c -clock_fall -max [expr {$ristretto_t_ds + $ristretto_dout_max - $ristretto_cas_fall_min}] \
+    -add_delay $ristretto_dout
+  set_output_delay -clock $c -clock_fall -min [expr {-$ristretto_t_dh + $ristretto_dout_min - $ristretto_cas_fall_max}] \
+    -add_delay $ristretto_dout
 }

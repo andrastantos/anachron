@@ -3,7 +3,8 @@
 # OUTDIR) under scripts/ristretto_io.sdc, with propagated clocks. PERIOD_NS: the pin clock's period (default 62.5, an
 # 8 MHz core). Prints the largest (or, for t_OFF, smallest) DRAM parameter each check allows: the parameter assumed in
 # the SDC plus the check's worst slack. Pad and board delays are the SDC's parameters (default 0: the numbers are at the
-# core's pins); override them as Tcl assignments in IO_PARAMS, e.g. IO_PARAMS='set ristretto_pad_out 10'.
+# core's pins); override them as Tcl assignments in IO_PARAMS, e.g. IO_PARAMS='set ristretto_pad_out 10' (see
+# ristretto_io.sdc for the parameters; scripts/dram_margins.sh passes estimated pad delays this way).
 set -e
 export PATH=/opt/asic_tools/opensta/bin:$PATH
 S=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +22,7 @@ create_clock -name clk -period $PERIOD [get_ports clk]
 ${IO_PARAMS}
 source $S/ristretto.sdc
 source $S/ristretto_io.sdc
-foreach v {t_cac t_off t_asc t_cah t_aa t_rac t_ds pad_out pad_in addr_skew} { puts "param \$v [set ristretto_\$v]" }
+foreach v {t_cac t_off t_asc t_cah t_aa t_rac t_ds pad_in cas_fall_min cas_fall_max cas_rise_min ras_fall_max addr_min addr_max dout_min dout_max} { puts "param \$v [set ristretto_\$v]" }
 proc chk {name args} { puts "== \$name"; report_checks {*}\$args -format end -digits 2 }
 chk cac0 -from [get_clocks cas0] -path_delay max
 chk cac1 -from [get_clocks cas1] -path_delay max
@@ -46,7 +47,8 @@ sta -no_init -no_splash -exit $TCL < /dev/null 2>&1 | awk -v lib="$(basename $LI
   /\((MET|VIOLATED)\)/ { v = $(NF-1) + 0; if (!(c in s) || v < s[c]) s[c] = v }     # the worst over path groups
   function m(a, b) { return a < b ? a : b }
   END {
-    printf "%s, wire load %s, clk period %s ns (DRAM pins: pad_out %g, pad_in %g, addr_skew %g ns)\n", lib, wl, period, p["pad_out"], p["pad_in"], p["addr_skew"]
+    printf "%s, wire load %s, clk period %s ns\n", lib, wl, period
+    printf "  pads (ns, min/max at the DRAM): CAS fall %g/%g, CAS rise %g/-, RAS fall -/%g, address %g/%g, data out %g/%g, data in %g\n", p["cas_fall_min"], p["cas_fall_max"], p["cas_rise_min"], p["ras_fall_max"], p["addr_min"], p["addr_max"], p["dout_min"], p["dout_max"], p["pad_in"]
     printf "  t_CAC  <= %6.2f ns   (low byte %.2f, high byte %.2f)\n", p["t_cac"] + m(s["cac0"], s["cac1"]), p["t_cac"] + s["cac0"], p["t_cac"] + s["cac1"]
     printf "  t_AA   <= %6.2f ns\n", p["t_aa"] + s["aa"]
     printf "  t_RAC  <= %6.2f ns\n", p["t_rac"] + s["rac"]
