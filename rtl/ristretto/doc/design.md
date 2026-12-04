@@ -49,7 +49,11 @@ load under the large wire load. 110 buffers (0.28 mm²): `clk_a` 312 loads, 2 le
 `clk_b`, the 32-latch register-file and DMA enables and the clock-gated groups over 16 bits one level each. Until
 2026-12-04 the gates drove their whole domain themselves and STA assigned their clock arc a 2.5 ns delay and 1 ns slew
 in place of a tree, but OpenSTA still added the net's load after the arc (`clk_a` reached its flip-flops 8.7 ns after
-`clk` at the typical corner, against ~3-4 ns through the tree). Clock propagation stops at every clock gate's latch output (its enable is no clock: otherwise OpenSTA takes
+`clk` at the typical corner, against ~3-4 ns through the tree). With the trees and the bus interface's gating, on
+pdk_15's corrected library (nrd/nrs on every transistor, 2026-12-04: the strong cells were too weak before): 28.35 mm²
+/ 86,979 transistors typical, 28.41 mm² / 87,020 slow (27.45 / 86,393 and 28.15 / 87,464 on the old library: ABC,
+which has no delay target in this flow, upsizes more with stronger cells), setup slack at the slow corner and large
+wire load 9.9 ns, hold +1.5 / +2.1 ns; the DRAM pin timing moved by under 1 ns. Clock propagation stops at every clock gate's latch output (its enable is no clock: otherwise OpenSTA takes
 the path through the latch and the AND's enable input as the gated clock's latest arrival, ~25 ns late at the slow
 corner). The latch enable check runs with the three clock nets (`clk`, `clk_a`, `clk_b`;
 `pdk_15/scripts/check_latch_enables.py` takes several).
