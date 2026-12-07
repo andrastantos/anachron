@@ -3,7 +3,8 @@
 netlist.v) for structures that can glitch.
 
 The DRAM acts on edges of RAS and CAS (and of WE while CAS is low: a late write), non-DRAM devices on n_nren, and
-DMA peripherals and bus masters on n_dack, tc and bus_en (checked where the netlist drives them from logic).
+DMA peripherals and bus masters on n_dack, tc and bus_en (checked where the netlist drives them from logic); the RAS
+pins' driver enables switch drivers on a shared line.
 A pin is accepted if its logic cone is built only from flip-flop outputs and input ports (the clock), through cells
 whose function is unate in every input, and every source reaches the pin with one polarity on all its paths (no
 signal reconverges with opposite signs, which is what makes a gate network hazard-free when inputs change in one
@@ -18,7 +19,9 @@ import liberty
 PINS = ["dram_n_cas_0", "dram_n_cas_1", "dram_n_ras_a", "dram_n_ras_b", "dram_n_nren", "dram_n_we"]
 # the DMA handshake (with a DMA controller): peripherals act on n_dack, tc and bus_en (each a flip-flop); a netlist
 # without them (dma_channels 0: constants) skips them
-OPTIONAL_PINS = ["dram_n_dack[0]", "dram_n_dack[1]", "dram_n_dack[2]", "dram_n_dack[3]", "dram_tc", "dram_bus_en"]
+OPTIONAL_PINS = ["dram_n_dack[0]", "dram_n_dack[1]", "dram_n_dack[2]", "dram_n_dack[3]", "dram_tc", "dram_bus_en",
+                 # the RAS driver enables (a glitch is a drive pulse on a line shared in split-bus operation)
+                 "dram_n_ras_a_en", "dram_n_ras_b_en"]
 
 
 def parse_function(text):

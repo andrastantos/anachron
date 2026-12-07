@@ -379,7 +379,12 @@ class BusIf(GenericModule):
         dma_tc = Select(start, on_start.reg(self.dma_req.tc & req_dma, reset_port=brst), self.dma_req.tc & req_dma)
         self.dram.n_dack <<= Reg(~Select(dack_next, 0, dma_ch), reset_value_port=0xf)
         self.dram.tc <<= Reg(dack_next & dma_tc)
-        self.dram.bus_en <<= Reg(next_state != BusState.external, reset_value_port=1)
+        bus_en = Reg(next_state != BusState.external, reset_value_port=1)
+        self.dram.bus_en <<= bus_en
+        # RAS driver enables: released with the rest of the bus during a bus-master grant (bus_en falls at the start of
+        # the grant, after a cycle of RAS high in idle, and rises with RAS high)
+        self.dram.n_ras_a_en <<= bus_en
+        self.dram.n_ras_b_en <<= bus_en
         self.master_grant <<= state == BusState.external
 
         self.data_rsp.valid <<= Reg(read_beat & is_data)

@@ -17,9 +17,17 @@ MemBase = Unsigned(18)        # base and limit registers: byte address bits 27..
 CsrAddr = Unsigned(16)
 
 class ExternalBusIf(Interface):
-    """The pins of the external bus: the same members as Espresso's, so the generated ports are the same."""
+    """The pins of the external bus: Espresso's members, so the generated ports are the same, plus the RAS pins'
+    driver enables and inputs (docs/cpu_espresso/dma.rst, "Pin drivers and bus-interface signals"): the pad ring or
+    the FPGA wrapper drives n_ras_X while n_ras_X_en is high and returns the pin's level in n_ras_X_in (shared with
+    an external master in split-bus operation). The other strobes, the address and n_we are driven while bus_en is
+    high, the data while data_out_en is."""
     n_ras_a       = logic
     n_ras_b       = logic
+    n_ras_a_en    = logic
+    n_ras_b_en    = logic
+    n_ras_a_in    = Reverse(logic)
+    n_ras_b_in    = Reverse(logic)
     n_cas_0       = logic
     n_cas_1       = logic
     addr          = Unsigned(11)

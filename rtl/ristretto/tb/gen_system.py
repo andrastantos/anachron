@@ -54,7 +54,8 @@ fa = espresso / "anacron_fpga"
 #      first 3 cycles of each transfer
 #   3: bus master: requests (active high), and keeps requesting while it holds the bus: from the grant (n_dack low)
 #      30 cycles, checking every cycle
-#      that the core has released it (bus_en low, every strobe inactive, the data bus not driven), then rests 3000
+#      that the core has released it (bus_en and the RAS enables low, every strobe inactive, the data bus not
+#      driven), then rests 3000
 #      cycles and requests again
 # Each n_dack cycle ends with a line "x CH DATA TC CYCLES" (time in clocks, data on the bus, tc, length of n_dack);
 # a grant with "m START END VIOLATIONS"; the end of the simulation with "refresh N CYCLES" (refresh cycles: both RAS).
@@ -105,7 +106,8 @@ dma_devices = """
             0: if (!ext_bus_n_dack[3]) begin dev3_state <= 1; dev3_t <= 0; dev3_start <= clocks; end
             1: begin
                 if (ext_bus_bus_en || !ext_bus_n_ras_a || !ext_bus_n_ras_b || !ext_bus_n_cas_0 || !ext_bus_n_cas_1 ||
-                    !ext_bus_n_nren || !ext_bus_n_we || ext_bus_data_out_en) dev3_viol <= dev3_viol + 1;
+                    !ext_bus_n_nren || !ext_bus_n_we || ext_bus_data_out_en || cpu_n_ras_a_en || cpu_n_ras_b_en)
+                    dev3_viol <= dev3_viol + 1;
                 if (dev3_t == 29) begin dev3_state <= 2; dev3_t <= 0; end else dev3_t <= dev3_t + 1;
             end
             2: begin
@@ -141,6 +143,19 @@ top = top.replace(a, a + "    input logic clk16,\n", 1)      # Ristretto's pin c
 a = "    BrewV1Top brew (\n        .clk(clk),\n"
 assert a in top
 top = top.replace(a, "    BrewV1Top brew (\n        .clk(clk16),\n", 1)
+# The RAS pins as the board has them: each a line with a pull-up, driven by the CPU while its n_ras_X_en is high, and
+# read back into n_ras_X_in. (Espresso's BrewV1Top has no RAS enables or inputs: a system built around brew.sv needs
+# these connections undone.)
+for x in "ab":
+    a = f"        .dram_n_ras_{x}(ext_bus_n_ras_{x}),\n"
+    assert a in top
+    top = top.replace(a, f"        .dram_n_ras_{x}(cpu_n_ras_{x}),\n        .dram_n_ras_{x}_en(cpu_n_ras_{x}_en),\n"
+                         f"        .dram_n_ras_{x}_in(ext_bus_n_ras_{x}),\n", 1)
+a = "    logic        ext_bus_n_ras_b;\n"
+assert a in top
+top = top.replace(a, a + "    logic        cpu_n_ras_a, cpu_n_ras_a_en, cpu_n_ras_b, cpu_n_ras_b_en;\n"
+                  "    assign ext_bus_n_ras_a = cpu_n_ras_a_en ? cpu_n_ras_a : 1'b1;    // pull-up\n"
+                  "    assign ext_bus_n_ras_b = cpu_n_ras_b_en ? cpu_n_ras_b : 1'b1;\n", 1)
 (out / "fpga_top.sv").write_text(top)
 top = (fa / "sim_top.sv").read_text()
 a = "    logic clk2;\n"
