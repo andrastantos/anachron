@@ -7,7 +7,7 @@ The trace_* wires carry instruction retirement for test benches (tb/trace.sv); t
 
     python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
         [load_latches 0/1] [dma_channels N] [refresh 0/1] [timer 0/1] [csr_latches 0/1] [mul_bits N]
-        [gated_clocks 0/1]   generate SystemVerilog (FPGA builds: rf_latches to load_latches 0 and gated_clocks 0,
+        [gated_clocks 0/1] [split_bus 0/1]   generate SystemVerilog (FPGA builds: rf_latches to load_latches 0 and gated_clocks 0,
         e.g. `8 4 0 0 0 0 4 1 1 0 4 0`; dma_channels 0 leaves the DMA controller out, refresh 0 the refresh
         generator, timer 0 the timer)
 
@@ -21,6 +21,7 @@ try:
     from .execute import Execute
     from .dma import Dma
     from .timer import Timer
+    from .split_bus import SplitBus
     from .cells import ClockPhase, ClockGate
 except ImportError:
     from rt_types import *
@@ -29,6 +30,7 @@ except ImportError:
     from execute import Execute
     from dma import Dma
     from timer import Timer
+    from split_bus import SplitBus
     from cells import ClockPhase, ClockGate
 
 
@@ -44,7 +46,7 @@ class BrewV1Top(GenericModule):
                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
                   clock_gating: bool = True, load_latches: bool = True,
                   dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True,
-                  mul_bits: int = 4, gated_clocks: bool = True):
+                  mul_bits: int = 4, gated_clocks: bool = True, split_bus: bool = True):
         # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
         # DRAM pages
         self.nram_base = nram_base
@@ -68,6 +70,7 @@ class BrewV1Top(GenericModule):
         # in the E0 cycles (clk_en), which FPGAs have in every flip-flop. Needs the latch structures and clock
         # gating off: they need clk_b and gated clocks.
         self.gated_clocks = gated_clocks
+        self.split_bus = split_bus          # split-bus operation of channel 0's pins (split_bus.py)
         assert gated_clocks or not (rf_latches or queue_latches or clock_gating or load_latches), \
             "gated_clocks 0 needs rf_latches, queue_latches, clock_gating and load_latches 0"
         # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False (plain flip-flops, no
@@ -155,6 +158,23 @@ class BrewV1Top(GenericModule):
             p.wdata <<= csr_ext.wdata
             return p
         ext_rdata, ext_claimed, ints = 0, 0, []
+        if self.split_bus:
+            spl = SplitBus(clock_gating=self.clock_gating, latches=self.csr_latches)
+            p = csr_port()
+            spl.csr <<= p
+            ext_rdata, ext_claimed = ext_rdata | p.rdata, ext_claimed | p.claimed
+            spl.drq <<= self.drq[0]
+            bus.split <<= spl.split
+            split_on = spl.split.enable
+        else:
+            split_off = Wire(SplitBusIf)
+            split_off.enable <<= 0
+            split_off.request <<= 0
+            split_off.bank_a <<= 0
+            split_off.io_mask <<= 0
+            split_off.io_test <<= 0
+            bus.split <<= split_off
+            split_on = 0
         # n_int: level-sensitive, active low; two synchronizer flip-flops
         int_sync = Reg(Reg(~self.n_int))
         if self.dma_channels:
@@ -165,6 +185,7 @@ class BrewV1Top(GenericModule):
             dma.drq <<= self.drq
             bus.dma_req <<= dma.bus_req
             dma.master_grant <<= bus.master_grant
+            dma.ch0_off <<= split_on
             ints.append(dma.interrupt)                   # a finished channel with its interrupt enabled
         else:
             dma_off = Wire(DmaRequestIf)
@@ -228,7 +249,7 @@ if __name__ == "__main__":
         kw["clock_gating"] = args[5] != "0"
     if len(args) > 6:
         kw["load_latches"] = args[6] != "0"
-    names = ["dma_channels", "refresh", "timer", "csr_latches", "mul_bits", "gated_clocks"]
+    names = ["dma_channels", "refresh", "timer", "csr_latches", "mul_bits", "gated_clocks", "split_bus"]
     for k, name in enumerate(names):
         if len(args) > 7 + k:
             kw[name] = int(args[7 + k]) if name in ("dma_channels", "mul_bits") else args[7 + k] != "0"

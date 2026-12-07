@@ -64,6 +64,16 @@ class DmaRequestIf(ReadyValid):
     tc             = logic              # the channel's last transfer
     is_master      = logic              # bus-master request: release the bus instead of a transfer
 
+class SplitBusIf(Interface):
+    """Split-bus operation of channel 0's pins (split_bus.py) to the bus interface: whether it is enabled, the
+    request level (polarity and synchronization applied; 0 while disabled), the bank it takes (1: n_ras_a) and the
+    I/O window (mask and values for address bits 9..22)."""
+    enable  = logic
+    request = logic
+    bank_a  = logic
+    io_mask = Unsigned(14)
+    io_test = Unsigned(14)
+
 class CsrPortIf(Interface):
     """CSR accesses for blocks outside the core (timer, DMA, event counters later): the core drives address,
     strobes and write data in the cycle of the access; a block that implements the address sets 'claimed' and

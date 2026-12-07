@@ -8,6 +8,7 @@ failed check; see there) and then checks the device log, dma_log.txt:
   the last transfer of each block and nowhere else; in check 2 its address has two wait states: every n_dack is at
   least 5 cycles (first cycle, 3 wait cycles, last cycle); channel 2's device holds n_wait low for 3 cycles: at least 5;
 - channels 0 and 2 (I/O to memory) have tc on the last transfer of each block only (their data the program checks);
+  channel 0's second block comes from check 7, which first holds it off with split-bus operation enabled;
 - check 3 (channels 1 and 2, both low priority) alternates between them while both are active;
 - check 4 (channel 2 high priority, started after channel 1): once channel 2 has started, channel 1 gets no transfer
   until channel 2's block is complete;
@@ -40,7 +41,7 @@ def check_log(path):
         elif p[0] == "refresh":
             refresh = (int(p[1]), int(p[2]))
     by_ch = {c: [x for x in xfers if x[0] == c] for c in range(3)}
-    blocks = {0: [16], 1: [16, 16, 16], 2: [16, 16]}
+    blocks = {0: [16, 16], 1: [16, 16, 16], 2: [16, 16]}     # channel 0's second block: check 7 (split-bus mux)
     for c in range(3):
         n = sum(blocks[c])
         if len(by_ch[c]) != n:

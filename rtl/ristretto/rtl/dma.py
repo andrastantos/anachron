@@ -55,6 +55,7 @@ class Dma(GenericModule):
     csr = Input(CsrPortIf)               # the core's extension CSR port (claimed / rdata are returned)
     bus_req = Output(DmaRequestIf)
     master_grant = Input(logic)          # the bus interface has released the bus to a master
+    ch0_off = Input(logic)               # channel 0's pins belong to split-bus operation: the channel sees no requests
     interrupt = Output(logic)
 
     def construct(self, channels: int = 4, clock_gating: bool = True, latches: bool = False):
@@ -108,6 +109,8 @@ class Dma(GenericModule):
             raw = Wire(logic)
             raw <<= Select(no_cdc, Reg(Reg(pin, reset_port=0), reset_port=0), pin)
             level = Select(polarity, ~raw, raw)
+            if i == 0:
+                level = level & ~self.ch0_off
             prev = Reg(level)
             # single mode: a rising edge is remembered (`edge`) until a transfer serves it; it is a request in the
             # cycle it appears already. A transfer serves the remembered edge if there is one, else the new edge.

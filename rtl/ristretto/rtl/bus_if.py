@@ -53,6 +53,7 @@ class BusIf(GenericModule):
     fetch_rsp = Output(BusResponseIf)
     dma_req = Input(DmaRequestIf)        # tie valid to 0 without a DMA controller
     master_grant = Output(logic)         # the bus is released to a bus master
+    split = Input(SplitBusIf)            # split-bus operation of channel 0's pins (split_bus.py)
 
     # bus_if_cfg_reg
     cfg_write = Input(logic)
@@ -377,7 +378,14 @@ class BusIf(GenericModule):
                      (next_state == BusState.dma_last) | (next_state == BusState.external))
         dma_ch = Select(start, on_start.reg(self.dma_req.channel, reset_port=brst), self.dma_req.channel)
         dma_tc = Select(start, on_start.reg(self.dma_req.tc & req_dma, reset_port=brst), self.dma_req.tc & req_dma)
-        self.dram.n_dack <<= Reg(~Select(dack_next, 0, dma_ch), reset_value_port=0xf)
+        # n_dack[0] belongs to split-bus operation while it is enabled: selected in front of the register, so the
+        # pin is a flip-flop output whatever the mode bit does
+        split_grant = Wire(logic)        # (the split-bus protocol: to come)
+        split_grant <<= 0
+        dma_n_dack = Wire(Unsigned(4))
+        dma_n_dack <<= ~Select(dack_next, 0, dma_ch)
+        n_dack_0 = Select(self.split.enable, dma_n_dack[0], ~split_grant)
+        self.dram.n_dack <<= Reg(concat(dma_n_dack[3:1], n_dack_0), reset_value_port=0xf)
         self.dram.tc <<= Reg(dack_next & dma_tc)
         bus_en = Reg(next_state != BusState.external, reset_value_port=1)
         self.dram.bus_en <<= bus_en
