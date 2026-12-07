@@ -230,7 +230,8 @@ class BusIf(GenericModule):
                                      concat(req_addr[20], req_addr[18], req_addr[16], req_addr[7:0])),
                               reset_port=drst)
         rnw = Wire(logic)
-        rnw <<= Reg(req_rnw, clock_en=start & self.clk_en, reset_port=drst, reset_value_port=1)
+        # a bus-master grant releases the bus: n_we stays inactive (the channel's read_not_write bit means nothing there)
+        rnw <<= Reg(req_rnw | dma_master, clock_en=start & self.clk_en, reset_port=drst, reset_value_port=1)
         drive_data = Wire(logic)
         drive_data <<= Reg(~req_rnw & ~is_dma, clock_en=start & self.clk_en, reset_port=drst)     # DMA: the peripheral's data
         byte_en = Wire(Unsigned(2))

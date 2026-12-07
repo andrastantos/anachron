@@ -105,7 +105,7 @@ dma_devices = """
             0: if (!ext_bus_n_dack[3]) begin dev3_state <= 1; dev3_t <= 0; dev3_start <= clocks; end
             1: begin
                 if (ext_bus_bus_en || !ext_bus_n_ras_a || !ext_bus_n_ras_b || !ext_bus_n_cas_0 || !ext_bus_n_cas_1 ||
-                    !ext_bus_n_nren || ext_bus_data_out_en) dev3_viol <= dev3_viol + 1;
+                    !ext_bus_n_nren || !ext_bus_n_we || ext_bus_data_out_en) dev3_viol <= dev3_viol + 1;
                 if (dev3_t == 29) begin dev3_state <= 2; dev3_t <= 0; end else dev3_t <= dev3_t + 1;
             end
             2: begin
