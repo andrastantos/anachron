@@ -140,8 +140,54 @@ class BusIf(GenericModule):
         brst <<= self.rst & (state != BusState.first) & (state != BusState.middle) & ~dma_cycle
         drst <<= self.rst & idle
 
+        # ---- split-bus operation of channel 0's pins (split_bus.py; docs/cpu_espresso/dma.rst, "Split-bus support").
+        # An external master on the same clock requests one RAS bank with drq_0 (split.request: synchronized or not,
+        # polarity applied, 0 while disabled). From the edge that sees the request, no new cycle starts that would
+        # use the bank's RAS pin (single-bank operation: either pin), fall in the I/O window, refresh, or release the
+        # bus to a bus master; a running burst on the bank ends after its current beat. The grant (n_dack_0 low, the
+        # bank's RAS driver off) follows one cycle in which the bank's RAS, a non-DRAM cycle in the I/O window and a
+        # bus-master grant are all inactive, so n_dack_0 falls exactly one cycle after the last of them (the external
+        # master may infer the grant one cycle after it saw RAS and its chip select inactive). When the request drops,
+        # n_dack_0 rises and the RAS driver comes back on with the pin high; the cycle after that the bus is the CPU's
+        # again, but no cycle drives the bank's RAS low before the pin (n_ras_X_in) has been seen high at two
+        # consecutive edges (the external master's precharge).
+        SP_IDLE, SP_WAIT, SP_GRANT, SP_RELEASE = 0, 1, 2, 3
+        sp = Wire(Unsigned(2))
+        split_req = self.split.request
+        blocking = split_req | (sp != SP_IDLE)
+        guard_blk = Wire(logic)              # the precharge guard after a grant (below)
+        lock_a = self.split.bank_a | single_bank
+        lock_b = ~self.split.bank_a | single_bank
+
+        def bank_of(a):
+            return Select(bank_size, a[16], a[18], a[20], a[22])
+
+        def on_locked_pin(b):
+            """a DRAM cycle in bank b drives a locked RAS pin (the pin selection of ras_a / ras_b below)"""
+            return ((lock_a & ((b == bank_swap) | (~bank_swap & single_bank))) |
+                    (lock_b & ((b != bank_swap) | (bank_swap & single_bank))))
+
+        def in_io_window(a):
+            """word address a (byte address bits 31..1) in the I/O window: byte address bits 22..9 = a[21:8]"""
+            return ((a[21:8] ^ self.split.io_test) & self.split.io_mask) == 0
+
+        def blocked(a):
+            """a CPU access (fetch or data) to word address a may not start (or continue its burst)"""
+            return Select(a[26:25] == self.nram_base,
+                          (blocking | guard_blk) & on_locked_pin(bank_of(a)),
+                          blocking & in_io_window(a))
+        fetch_blk = blocked(self.fetch_req.addr)
+        data_blk = blocked(self.data_req.addr)
+        dma_blk = Select(self.dma_req.is_master,
+                         (blocking | guard_blk) & on_locked_pin(bank_of(self.dma_req.addr[31:1])),
+                         blocking | guard_blk)
+        refresh_blk = blocking | guard_blk
+        fetch_valid = self.fetch_req.valid & ~fetch_blk
+        data_valid = self.data_req.valid & ~data_blk
+        dma_valid = self.dma_req.valid & ~dma_blk
+
         # owner: 0 fetch, 1 data, 2 refresh, 3 DMA (chosen in idle, held until the bus is idle again)
-        owner_comb = SelectFirst(refresh_req, 2, self.dma_req.valid, 3, self.data_req.valid, 1, default_port=0)
+        owner_comb = SelectFirst(refresh_req & ~refresh_blk, 2, dma_valid, 3, data_valid, 1, default_port=0)
         owner = Wire(Unsigned(2))
         owner <<= Select(idle, Reg(owner_comb, clock_en=idle & self.clk_en, reset_port=brst), owner_comb)
         is_fetch = owner == 0
@@ -150,7 +196,7 @@ class BusIf(GenericModule):
         is_dma = owner == 3
         dma_master = is_dma & self.dma_req.is_master
 
-        req_valid = Select(owner, self.fetch_req.valid, self.data_req.valid, 1, self.dma_req.valid) & ~self.rst
+        req_valid = Select(owner, fetch_valid, data_valid, 1, dma_valid) & ~self.rst
         req_addr = Select(owner, self.fetch_req.addr, self.data_req.addr, 0, self.dma_req.addr[31:1])
         req_rnw = Select(owner, self.fetch_req.read_not_write, self.data_req.read_not_write, 1, self.dma_req.read_not_write)
         dma_lane = concat(self.dma_req.addr[0], ~self.dma_req.addr[0])
@@ -159,9 +205,9 @@ class BusIf(GenericModule):
 
         accept = Wire(logic)
         accept_states = idle | (state == BusState.first) | (state == BusState.middle)
-        self.fetch_req.ready <<= accept_states & is_fetch
-        self.data_req.ready <<= accept_states & is_data
-        self.dma_req.ready <<= idle & is_dma
+        self.fetch_req.ready <<= accept_states & is_fetch & ~fetch_blk
+        self.data_req.ready <<= accept_states & is_data & ~data_blk
+        self.dma_req.ready <<= idle & is_dma & ~dma_blk
         start = idle & req_valid
         accept <<= req_valid & accept_states & ~is_refresh
         refresh_done <<= state == BusState.refresh
@@ -174,6 +220,8 @@ class BusIf(GenericModule):
         on_start = ClockEnable(clk=self.clk, rst=brst, en=start, gating=self.gating, clk_en=self.clk_en)
         on_accept = ClockEnable(clk=self.clk, rst=drst, en=accept, gating=self.gating, clk_en=self.clk_en)
         dram_muxing = Select(start, on_start.reg(req_dram | req_dma, reset_port=brst), req_dram | req_dma)
+        # a non-DRAM cycle in the split-bus I/O window (held for the cycle's duration)
+        cur_io = on_start.reg(in_io_window(req_addr) & req_nram, reset_port=brst)
 
         # wait states: address bits 31..28 minus one (0 -> 15)
         req_ws = (req_addr[30:27] - 1)[3:0]
@@ -275,6 +323,28 @@ class BusIf(GenericModule):
 
         self.dram.n_ras_a <<= ~ras_a
         self.dram.n_ras_b <<= ~ras_b
+
+        # split-bus state: waiting for the bank (and the I/O window) to be free, then granted until the request drops
+        io_running = cur_io & ((state == BusState.nr_first) | (state == BusState.nr_wait) | (state == BusState.nr_dual) |
+                               (state == BusState.nr_dual_first) | (state == BusState.nr_dual_wait))
+        split_busy = (ras_a & lock_a) | (ras_b & lock_b) | io_running | (state == BusState.external)
+        sp_next = SelectFirst((sp == SP_IDLE) & split_req, SP_WAIT,
+                              (sp == SP_WAIT) & ~split_req, SP_IDLE,
+                              (sp == SP_WAIT) & ~split_busy, SP_GRANT,
+                              (sp == SP_GRANT) & ~split_req, SP_RELEASE,
+                              sp == SP_RELEASE, SP_IDLE,
+                              default_port=sp)
+        sp <<= Reg(sp_next)
+        split_grant_next = sp_next == SP_GRANT
+        # the precharge guard: armed by a grant, cleared once the locked pin(s) read high at two consecutive edges
+        in_a_1 = Reg(self.dram.n_ras_a_in, reset_value_port=1)
+        in_a_2 = Reg(in_a_1, reset_value_port=1)
+        in_b_1 = Reg(self.dram.n_ras_b_in, reset_value_port=1)
+        in_b_2 = Reg(in_b_1, reset_value_port=1)
+        guard_ok = (~lock_a | (in_a_1 & in_a_2)) & (~lock_b | (in_b_1 & in_b_2))
+        guard_armed = Wire(logic)
+        guard_armed <<= Reg(SelectFirst(sp == SP_GRANT, 1, guard_ok, 0, default_port=guard_armed))
+        guard_blk <<= guard_armed & ~guard_ok
         self.dram.n_we <<= rnw
         self.dram.data_out_en <<= drive_data
         self.dram.n_nren <<= n_nren
@@ -380,8 +450,7 @@ class BusIf(GenericModule):
         dma_tc = Select(start, on_start.reg(self.dma_req.tc & req_dma, reset_port=brst), self.dma_req.tc & req_dma)
         # n_dack[0] belongs to split-bus operation while it is enabled: selected in front of the register, so the
         # pin is a flip-flop output whatever the mode bit does
-        split_grant = Wire(logic)        # (the split-bus protocol: to come)
-        split_grant <<= 0
+        split_grant = split_grant_next
         dma_n_dack = Wire(Unsigned(4))
         dma_n_dack <<= ~Select(dack_next, 0, dma_ch)
         n_dack_0 = Select(self.split.enable, dma_n_dack[0], ~split_grant)
@@ -389,10 +458,12 @@ class BusIf(GenericModule):
         self.dram.tc <<= Reg(dack_next & dma_tc)
         bus_en = Reg(next_state != BusState.external, reset_value_port=1)
         self.dram.bus_en <<= bus_en
-        # RAS driver enables: released with the rest of the bus during a bus-master grant (bus_en falls at the start of
-        # the grant, after a cycle of RAS high in idle, and rises with RAS high)
-        self.dram.n_ras_a_en <<= bus_en
-        self.dram.n_ras_b_en <<= bus_en
+        # RAS driver enables: released with the rest of the bus during a bus-master grant, and the locked bank's during a
+        # split-bus grant; each switches only while its RAS is high (both grants follow a cycle of the pin high, and
+        # the pin is high when they end)
+        not_external = next_state != BusState.external
+        self.dram.n_ras_a_en <<= Reg(not_external & ~(split_grant_next & lock_a), reset_value_port=1)
+        self.dram.n_ras_b_en <<= Reg(not_external & ~(split_grant_next & lock_b), reset_value_port=1)
         self.master_grant <<= state == BusState.external
 
         self.data_rsp.valid <<= Reg(read_beat & is_data)

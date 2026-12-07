@@ -150,44 +150,16 @@ main:
 	$r2 <- csr[0x303]
 	if $r2 != 0 $pc <- fail
 
-	# ---- 7: split-bus operation of channel 0's pins (spltbus_cfg, CSR 0x500): the register reads back as written;
-	# while it is enabled, channel 0 sees no requests (its device keeps pulsing drq_0), and once it is disabled the
-	# channel completes its block (dma_test.py expects a second block of 16 on channel 0)
+	# ---- 7: the split-bus configuration register (spltbus_cfg, CSR 0x500) reads back as written. Written with the
+	# enable bit clear: enabled, this bench's channel 0 device would act as a split-bus requester (its drq_0 pulses),
+	# which it isn't (it drives the data bus during n_dack_0). Split-bus operation itself: tb/split_test.py.
 	$r14 <- 12
-	$r1 <- 0xa5a55a5b
+	$r1 <- 0xa5a55a5a
 	csr[0x500] <- $r1
 	$r2 <- csr[0x500]
 	if $r2 != $r1 $pc <- fail
-	$r1 <- 3                      # enabled, request active high
-	csr[0x500] <- $r1
-	$r1 <- 0x25                   # channel 0: single, int_enable, active high (as in check 1)
-	csr[0x302] <- $r1
-	$r1 <- 0x1801001f
-	csr[0x301] <- $r1
-	$r1 <- 0x18010010
-	csr[0x300] <- $r1             # activates the channel
-	$r6 <- 1000                   # ~3000 cycles: the device requests every 40
-1:	$r6 <- tiny $r6 - 1
-	if $r6 != 0 $pc <- 1b
-	$r14 <- 13
-	$r2 <- csr[0x300]
-	$r1 <- 0x18010010
-	if $r2 != $r1 $pc <- fail     # no transfer
-	$r2 <- csr[0x303]
-	$r3 <- 1 & $r2
-	if $r3 == 0 $pc <- fail       # still active
 	$r1 <- 0
-	csr[0x500] <- $r1             # disabled: channel 0 gets its requests again
-	$r14 <- 14
-	$r6 <- 100000
-1:	$r2 <- csr[0x303]
-	$r3 <- 1 & $r2
-	if $r3 == 0 $pc <- 2f
-	$r6 <- tiny $r6 - 1
-	if $r6 != 0 $pc <- 1b
-	$pc <- fail
-2:	$r1 <- 1
-	csr[0x310] <- $r1             # clear the channel's interrupt
+	csr[0x500] <- $r1
 
 	$r14 <- 0
 fail:
