@@ -44,6 +44,8 @@ Address    Name                           Access type    Reset value       Descr
 0x0400     :code:`timer_val_limit`        R/W            0x0000_0000       Timer counter limit register when written, current timer count when read
 0x0401     :code:`timer_int_status`       R/W1C          0x0000_0000       Bit 0: when set, timer interrupt is pending
 0x0402     :code:`timer_ctrl`             R/W            0x0000_0000       Bit 0: when set, timer is enabled
+
+0x0500     :code:`spltbus_cfg`            R/W            0x0000_0000       Split-bus control register
 ========== ============================== ============== ================= ===================================================
 
 ========== ============================== ============== ================= ===================================================
