@@ -167,8 +167,9 @@ data at Q1 and Q3, a quarter cycle (31 ns) from every strobe edge:
   include the memory unit's late request, a full-cycle path that a pin-clock register loaded at E0 would make a
   half-cycle one) in an explicit cell (`cells.CasGate`).
 - The column address comes at Q1 of its column cycle (`col_q`, a falling-edge register on the pin clock): a quarter
-  before CAS0 falls (E1), a quarter after the previous beat's CAS1 fell (E0). The row, from E0 of a row-phase cycle with
-  RAS, until Q1 (`row_phase`, `row_seen`).
+  before CAS0 falls (E1), a quarter after the previous beat's CAS1 fell (E0). The row, from Q3 of the cycle before a
+  row-phase cycle until Q1 of the row-phase cycle (`row_early`, `row_shown`): a quarter cycle of setup and of hold
+  around RAS or `n_nren` falling at E0 (see "Row address setup").
 - Write data: the low byte at Q1 (CAS0 falls at E1), the high byte at Q3 (CAS1 falls at E0), from one falling-edge
   register. A 16-bit non-DRAM write's byte selection comes from state registers only (it used the combinational
   next-cycle strobe, which depends on `n_wait` and the reset and is too slow for the quarter cycle to Q1).
@@ -240,6 +241,43 @@ back, none taken yet: sample the read data a few ns after the core's CAS edge (t
 pins until the CAS rise reaches the DRAM plus t_OFF plus the input pad: the t_OFF margin is -10 ns at the slow
 corner, so a capture clock delayed by 5-8 ns would be safe and gain that much); buffer the address and strobes on the
 board (as large DRAM arrays did; about the light configuration's numbers, minus the buffer's delay); or stronger pads.
+
+**Row address setup** (2026-12-08). Until this change the row came with its strobe: the address multiplexer switched
+to the row at the E0 where RAS (or `n_nren`) fell, both from `clk_a` flip-flops, so t_ASR was about 0 at the core's
+pins (the address a flip-flop and a multiplexer late against RAS's flip-flop and inverter) and negative at the DRAM,
+where the heavily loaded address net arrives up to ~8 ns after RAS at the slow corner; 256-kbit parts want t_ASR >= 0.
+Nothing checked it (`ristretto_io.sdc` had no row-address checks), and the test benches' DRAM models latched the row
+5-10 ns after RAS fell, so it couldn't show. Now:
+- A falling-edge register on the pin clock takes, at Q3, the row of the cycle that will start at the next E0
+  (`row_early`: in idle the arbitration winner's, before the second byte of a 16-bit non-DRAM access the access's),
+  with `row_shown` set if a row-phase cycle follows; the pins show it from Q3 to Q1 of the row-phase cycle. The
+  column timing is unchanged.
+- At Q3 the winner's request may not have settled yet (it settles by the end of the cycle). A cycle starts from idle
+  only if the row shown is the one it uses: `row_gate` compares `row_early` with each requester's row, taken
+  straight from its own address in parallel with the arbitration (the owner then selects one of four bits; comparing
+  behind the owner's multiplexers cost 5.5 ns of slack at the slow corner). A request that came or changed after Q3
+  waits one cycle. In every test the requests had settled by Q3: every program runs in the same cycles as before.
+- STA: paths into `row_early` / `row_shown` have until Q3 (`ristretto.sdc`: multicycle 2 on the pin clock's falling
+  edges; `row_early` loads only at Q3, `row_shown` a constant at Q1). spltbus_cfg's latches joined the two-cycle
+  configuration latches (their path into the arbitration exceeded half a cycle). `ristretto_io.sdc` checks the row
+  against RAS and `n_nren` in a second analysis (`ristretto_row_pass`, run by `io_timing.sh`: RAS and `n_nren` as
+  clocks falling at E0); `pad_delays.py` adds RAS's earliest fall and an `n_nren` load (25 pF: the board's row latch,
+  the decoder).
+- Every test bench now stops on a row-address setup violation (the address pins changed less than 15 ns, three
+  quarters of the bench's quarter cycle, before RAS or `n_nren` fell; `tb/gen_system.py`), and the VRAM model, the
+  non-DRAM decoder's row latch and the register-window decode latch the row at the strobe's edge. The old RTL fails
+  that check at its first DRAM cycle.
+
+| | at the core's pins (tt / ss) | worst configuration, 400 µm pads (tt / ss) |
+|---|---|---|
+| t_ASR <= (RAS) | 30.7 / 30.3 | 24.9 / 22.6 |
+| t_ASR <= (`n_nren`, board latch) | 30.3 / 29.8 | 20.6 / 17.7 |
+| t_RAH <= (RAS) | 29.6 / 29.1 | 23.4 / 21.8 |
+| t_RAH <= (`n_nren`) | 30.0 / 29.6 | 30.6 / 30.7 |
+
+Synthesis: setup at the slow corner and large wire load +8.3 ns (worst flip-flop or gate path; +9.4 before), typical
++14.6 ns; hold +1.55 / +2.12 ns; 29.50 mm² / 89,974 transistors typical, 29.73 mm² / 89,964 slow (flat synthesis,
+±0.5 mm² run to run).
 
 **Read path.** A DRAM beat's low byte is sampled at the end of its column cycle C (`din_low`, E0), the high byte in
 the middle of C+1 (CAS1 falls at the start of C+1). The response register `rsp_data` is loaded at E1 of C+1 (on

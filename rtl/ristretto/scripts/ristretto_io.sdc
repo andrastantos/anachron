@@ -18,6 +18,8 @@
 #   ristretto_t_ds     write data setup to CAS falling
 #   ristretto_t_dh     write data hold after CAS falling
 #   ristretto_t_off    DRAM output hold after CAS rises (min of t_OFF / t_OH)
+#   ristretto_t_asr    row address setup to RAS (and the board's row latch: n_nren) falling
+#   ristretto_t_rah    row address hold after RAS (n_nren) falling
 #   ristretto_din_setup  core delay from the data pins into the sampling flip-flops plus their setup (used only by the
 #                      t_AA and t_RAC checks, which go through the DRAM from an output to an input)
 # Pad and board delays, from the core's pin to the DRAM's pin (output pad, package, board, the DRAM inputs' load) or
@@ -25,7 +27,8 @@
 # inputs, a rising edge is seen from V_IL (0.8 V, earliest) to V_IH (2.4 V, latest), a falling one from V_IH to V_IL.
 #   ristretto_cas_fall_min / _max   CAS falling
 #   ristretto_cas_rise_min          CAS rising (the read data's hold, t_OFF, starts there)
-#   ristretto_ras_fall_max          RAS falling
+#   ristretto_ras_fall_min / _max   RAS falling
+#   ristretto_nren_fall_min / _max  n_nren falling (the board's row latch)
 #   ristretto_addr_min / _max       address, either edge
 #   ristretto_dout_min / _max       write data, either edge
 #   ristretto_pad_in                DRAM data pin -> core input pin
@@ -33,14 +36,31 @@
 # and write data's extra delay over it (heavier load; may be negative).
 foreach {v d} {ristretto_t_cac 50 ristretto_t_aa 100 ristretto_t_rac 100 ristretto_t_asc 0 ristretto_t_cah 15
                ristretto_t_ds 0 ristretto_t_dh 15 ristretto_t_off 0 ristretto_pad_out 0 ristretto_addr_skew 0
-               ristretto_pad_in 0 ristretto_din_setup 3.7} {
+               ristretto_pad_in 0 ristretto_din_setup 3.7 ristretto_t_asr 0 ristretto_t_rah 15} {
   if {![info exists $v]} { set $v $d }
 }
-foreach v {cas_fall_min cas_fall_max cas_rise_min ras_fall_max} {
+foreach v {cas_fall_min cas_fall_max cas_rise_min ras_fall_min ras_fall_max nren_fall_min nren_fall_max} {
   if {![info exists ristretto_$v]} { set ristretto_$v $ristretto_pad_out }
 }
 foreach v {addr_min addr_max dout_min dout_max} {
   if {![info exists ristretto_$v]} { set ristretto_$v [expr {$ristretto_pad_out + $ristretto_addr_skew}] }
+}
+
+# ---- row address (a separate analysis, io_timing.sh's second pass, ristretto_row_pass set): RAS and n_nren as clocks
+# falling at E0, where a row-phase cycle starts (the row comes at Q3 before, a quarter cycle of setup, and stays until
+# Q1, a quarter of hold: rtl/bus_if.py, the address). Their other edges never fall inside a cycle, so a clock that
+# falls at every E0 is a safe model. In the other analysis RAS is a data output (t_RAC), which it can't be here.
+if {[info exists ristretto_row_pass]} {
+  set ristretto_addr [get_ports dram_addr*]
+  foreach {c p fmin fmax} [list rasa dram_n_ras_a $ristretto_ras_fall_min $ristretto_ras_fall_max \
+                                rasb dram_n_ras_b $ristretto_ras_fall_min $ristretto_ras_fall_max \
+                                nren dram_n_nren $ristretto_nren_fall_min $ristretto_nren_fall_max] {
+    create_generated_clock -name $c -source [get_ports clk] -edges {3 5 7} [get_ports $p]
+    set_output_delay -clock $c -clock_fall -max [expr {$ristretto_t_asr + $ristretto_addr_max - $fmin}] -add_delay $ristretto_addr
+    set_output_delay -clock $c -clock_fall -min [expr {-$ristretto_t_rah + $ristretto_addr_min - $fmax}] -add_delay $ristretto_addr
+  }
+  set_propagated_clock [all_clocks]
+  return
 }
 
 foreach c {u_cas0 u_cas1} {

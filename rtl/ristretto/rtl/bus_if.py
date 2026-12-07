@@ -196,7 +196,10 @@ class BusIf(GenericModule):
         is_dma = owner == 3
         dma_master = is_dma & self.dma_req.is_master
 
-        req_valid = Select(owner, fetch_valid, data_valid, 1, dma_valid) & ~self.rst
+        # row_gate: a cycle with a row phase starts from idle only if its row has been on the pins since Q3 (below)
+        row_gate = Wire(logic)
+        req_waiting = Select(owner, fetch_valid, data_valid, 1, dma_valid) & ~self.rst     # (before row_gate)
+        req_valid = req_waiting & row_gate
         req_addr = Select(owner, self.fetch_req.addr, self.data_req.addr, 0, self.dma_req.addr[31:1])
         req_rnw = Select(owner, self.fetch_req.read_not_write, self.data_req.read_not_write, 1, self.dma_req.read_not_write)
         dma_lane = concat(self.dma_req.addr[0], ~self.dma_req.addr[0])
@@ -205,9 +208,9 @@ class BusIf(GenericModule):
 
         accept = Wire(logic)
         accept_states = idle | (state == BusState.first) | (state == BusState.middle)
-        self.fetch_req.ready <<= accept_states & is_fetch & ~fetch_blk
-        self.data_req.ready <<= accept_states & is_data & ~data_blk
-        self.dma_req.ready <<= idle & is_dma & ~dma_blk
+        self.fetch_req.ready <<= accept_states & is_fetch & ~fetch_blk & row_gate
+        self.data_req.ready <<= accept_states & is_data & ~data_blk & row_gate
+        self.dma_req.ready <<= idle & is_dma & ~dma_blk & row_gate
         start = idle & req_valid
         accept <<= req_valid & accept_states & ~is_refresh
         refresh_done <<= state == BusState.refresh
@@ -273,6 +276,12 @@ class BusIf(GenericModule):
                         concat(req_addr[21], req_addr[19], req_addr[17], req_addr[15:8]))
         row = Wire(Unsigned(11))
         row <<= on_start.reg(Select(is_refresh, row_in, refresh_row), reset_port=brst)
+        # the row a cycle starting from idle at the next E0 will use (computed without `start`, which row_gate gates),
+        # and for row_gate the same per requester, from its own address (in parallel with the arbitration, which
+        # then picks one of four bits, instead of comparing behind the owner's multiplexers)
+        def row_of(a, dram):
+            return Select(dram, a[21:11], concat(a[21], a[19], a[17], a[15:8]))
+        row_next = Select(is_refresh, row_of(req_addr, req_dram | req_dma), refresh_row)
         col = Wire(Unsigned(11))
         col <<= on_accept.reg(Select(dram_muxing,
                                      req_addr[10:0],
@@ -396,17 +405,29 @@ class BusIf(GenericModule):
         cas.nr_1 <<= nr_n_cas_1
         self.dram.n_cas_0 <<= cas.n_cas_0
         self.dram.n_cas_1 <<= cas.n_cas_1
-        # address: the row from E0 of a row-phase cycle (row_phase, a clk_a register, with RAS) to Q1
-        # (row_seen, at the falling edges: set at Q1 of a row-phase cycle, kept at its Q3), the column (col_q, at
-        # every falling edge; col changes at E0 only) after that
-        row_phase = Wire(logic)
-        row_phase <<= Reg((next_state == BusState.first) | (next_state == BusState.nr_first) |
+        # address: the row of a row-phase cycle (RAS or n_nren falls at its E0) from Q3 of the cycle before to Q1 of the
+        # row-phase cycle: a quarter cycle of setup and of hold around the strobe. At Q3 (a falling edge of clk16) the
+        # next state is known if the request has settled by then: row_early takes the row the cycle will use (in idle
+        # the arbitration winner's, row_next; before the second byte of a 16-bit non-DRAM access, the access's) and
+        # row_shown whether a row phase follows. A cycle that would start from idle at E0 with a row that isn't the
+        # one shown (a request that came or changed after Q3) waits for the next cycle (row_gate, above). Then the
+        # column (col_q, at every falling edge; col changes at E0 only) from Q1.
+        row_phase_next = ((next_state == BusState.first) | (next_state == BusState.nr_first) |
                           (next_state == BusState.nr_dual_first) | (next_state == BusState.refresh) |
-                          (next_state == BusState.dma_first), reset_port=brst)
-        row_seen = Wire(logic)
-        row_seen <<= NegReg(row_phase & (at_q1 | row_seen), clock_port=self.clk16, clock_en=1, reset_port=0)
+                          (next_state == BusState.dma_first))
+        row_early = NegReg(Select(idle, row, row_next), clock_port=self.clk16, clock_en=~at_q1, reset_port=0)
+        row_shown = Wire(logic)
+        # (in idle: whether a request with a row phase is waiting, not next_state, which row_gate holds in idle)
+        row_phase_coming = Select(idle, row_phase_next, req_waiting & ~dma_master)
+        row_shown <<= NegReg(Select(at_q1, row_phase_coming, 0), clock_port=self.clk16, clock_en=1, reset_port=0)
+        row_match = Select(owner,
+                           row_early == row_of(self.fetch_req.addr, self.fetch_req.addr[26:25] != self.nram_base),
+                           row_early == row_of(self.data_req.addr, self.data_req.addr[26:25] != self.nram_base),
+                           row_early == refresh_row,
+                           row_early == row_of(self.dma_req.addr[31:1], 1))
+        row_gate <<= ~idle | dma_master | (row_shown & row_match)
         col_q = NegReg(col, clock_port=self.clk16, clock_en=1, reset_port=0)
-        self.dram.addr <<= Select(row_phase & ~row_seen, col_q, row)
+        self.dram.addr <<= Select(row_shown, col_q, row_early)
         # write data: the low byte at Q1 (it goes out with CAS0), the high byte at Q3 (with CAS1), one register
         # loading at both, so STA times both selections against the quarter cycle from E0 to Q1: they come from
         # registers only. A non-DRAM 16-bit write (nr_access & nr_16bit) sends the low byte in the first transfer and

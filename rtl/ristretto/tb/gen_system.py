@@ -29,7 +29,8 @@ print(g.generate_system("fpga_system.sv", rom_content=str(init / "rom.mef"), dra
 # the strobe fell, after the next column has come. Here they sample at ~10 ns spacing instead (a real DRAM latches at
 # the strobe's edge). The non-DRAM decoder took the row at the clock edge after n_nren fell, the end of the row-phase
 # cycle, which only worked by a zero-delay race with the clock in Espresso's address multiplexer; here it takes it
-# 5 ns after n_nren falls, as a board's transparent latch controlled by n_nren would.
+# when n_nren falls, as a board's latch controlled by n_nren would (the row is on the pins from a quarter cycle
+# before; the row-setup check below enforces that).
 sysv = (out / "fpga_system.sv").read_text()
 for u in ("u27", "u29"):
     a = f"\tassign {u}_output_port =  ~ clk2;\n"
@@ -39,7 +40,7 @@ a = "\tassign u27_output_port"
 sysv = sysv.replace(a, "\tlogic dram_sample_clk = 1'b1;\n\talways #5 dram_sample_clk = ~dram_sample_clk;\n" + a, 1)
 a = "\talways_ff @(posedge clk) row_addr <= ( ~ brew_if_n_nren & prev_n_nren ? brew_if_addr : row_addr);\n"
 assert a in sysv
-sysv = sysv.replace(a, "\talways @(negedge brew_if_n_nren) begin #5; row_addr <= brew_if_addr; end\n")
+sysv = sysv.replace(a, "\talways @(negedge brew_if_n_nren) row_addr <= brew_if_addr;\n")
 # The split-bus bench (RISTRETTO_SPLIT_TEST) puts the system's DRAM on n_ras_b, the program's bank; bank A is the
 # VRAM in fpga_top, behind isolation switches (see split_devices below)
 for a in ("\t\t.n_ras(brew_if_n_ras_a),\n",):
@@ -152,12 +153,11 @@ split_devices = r"""
     // latched when n_nren falls, as the system's decoder does)
     logic [10:0] sel_row = 0;
     logic sel_valid = 0;
-    always @(negedge ext_bus_n_nren) begin #5; sel_row = ext_bus_addr; sel_valid = 1; end
+    always @(negedge ext_bus_n_nren) begin sel_row = ext_bus_addr; sel_valid = 1; end
     always @(posedge ext_bus_n_nren) sel_valid = 0;
     wire n_reg_sel = !(sel_valid && sel_row == 11'h040);
-    // VRAM: page-mode DRAM, two byte lanes on the 8-bit bus; row latched 5 ns after RAS falls (the row address comes
-    // with RAS, as for the system's DRAM model), the column and write data when a CAS falls; read data from the
-    // CAS falling edge until 10 ns after it rises
+    // VRAM: page-mode DRAM, two byte lanes on the 8-bit bus; the row latched when RAS falls, the column and write data
+    // when a CAS falls; read data from the CAS falling edge until 10 ns after it rises
     logic [7:0] vram0 [0:262143];
     logic [7:0] vram1 [0:262143];
     logic [8:0] v_row = 0;
@@ -166,7 +166,7 @@ split_devices = r"""
     wire cpu_drv = sw_closed && ext_bus_data_out_en;
     wire [7:0] v_data = v_oe0 ? v_q0 : v_oe1 ? v_q1 : r_oe ? r_q : disco_dout_en ? disco_dout : cpu_drv ? ext_bus_data_out : 8'h00;
     assign cpu_data_in = (sw_closed && (v_oe0 || v_oe1 || r_oe)) ? v_data : ext_bus_data_in;
-    always @(negedge v_ras) begin #5; v_row = v_addr[8:0]; end
+    always @(negedge v_ras) v_row = v_addr[8:0];
     always @(negedge v_cas0) if (!v_ras) begin
         if (!v_we) vram0[{v_row, v_addr[8:0]}] <= v_data; else begin v_q0 <= vram0[{v_row, v_addr[8:0]}]; v_oe0 <= 1; end
     end
@@ -333,7 +333,32 @@ assert a in top
 top = top.replace(a, "`ifdef RISTRETTO_SPLIT_TEST\n        .dram_data_in(cpu_data_in),\n`else\n" + a + "`endif\n", 1)
 a = "    BrewV1Top brew ("
 assert a in top
-top = top.replace(a, dma_devices + split_devices + a, 1)
+# Row-address setup, in every bench: the address pins must have been stable for 15 ns (three quarters of the bench's
+# 20 ns quarter cycle) when RAS or n_nren falls; the DRAM and the board's row latch take the row there. A violation
+# ends the simulation (the runners then see no exit code).
+row_setup = """
+    // The address pins and the strobes change only at pin clock edges: an address change is detected 1 ns after an
+    // edge (against the value 1 ns after the previous one), and a strobe checked 2 ns after it falls, so that changes
+    // in the same time step are seen whatever their order. (An always block sensitive to the address bus itself
+    // isn't evaluated by Verilator here.)
+    time t_addr_change = 0, t_strobe = 0, t_edge = 0;
+    logic [10:0] prev_addr = 0;
+    always @(posedge clk16 or negedge clk16) begin
+        t_edge = $time;
+        #1;
+        if (ext_bus_addr != prev_addr) t_addr_change = t_edge;
+        prev_addr = ext_bus_addr;
+    end
+    always @(negedge ext_bus_n_ras_a or negedge ext_bus_n_ras_b or negedge ext_bus_n_nren) begin
+        t_strobe = $time;
+        #2;
+        if (!rst && t_strobe > 1000 && t_addr_change + 15 > t_strobe) begin
+            $display("ROW ADDRESS SETUP VIOLATION at %0t: the address changed at %0t", t_strobe, t_addr_change);
+            $finish;
+        end
+    end
+"""
+top = top.replace(a, dma_devices + split_devices + row_setup + a, 1)
 a = ".brew_if_data_out(ext_bus_data_out),"
 assert a in top
 top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n        .brew_if_data_out(sys_data_out),\n`else\n        .brew_if_data_out(ext_bus_data_out),\n`endif")

@@ -41,11 +41,14 @@ set_false_path -hold -from $ristretto_data_latches -through [get_pins -hierarchi
 # Configuration latches whose readers can't use them in the cycle they are written: the protection registers
 # (ex.csr.*: written in SCHEDULER mode only, read only by TASK-mode translation, which can't start before the next
 # cycle) and the DMA controller's limit and config (dma.*: the controller presents nothing new to the bus in that
-# cycle, dma.py). The bus interface's and the timer's configuration latches are timed from their opening.
+# cycle, dma.py) and spltbus_cfg (spl.*: written only while no split-bus request is active, docs/cpu_espresso/dma.rst,
+# when its mask, test and bank bits act on nothing and its enable doesn't change n_dack_0, inactive either way). The
+# bus interface's and the timer's configuration latches are timed from their opening.
 set ristretto_cfg_2cycle {}
 foreach ristretto_l [all_registers -level_sensitive] {
   set ristretto_n [get_full_name $ristretto_l]
-  if {[string match *u_cfg $ristretto_n] && ([string match ex.csr.* $ristretto_n] || [string match dma.* $ristretto_n])} {
+  if {[string match *u_cfg $ristretto_n] && ([string match ex.csr.* $ristretto_n] || [string match dma.* $ristretto_n] ||
+                                             [string match spl.* $ristretto_n])} {
     lappend ristretto_cfg_2cycle $ristretto_l
   }
 }
@@ -55,4 +58,12 @@ if {[llength $ristretto_cfg_2cycle]} {
   # ... including into latch enables (the fetch queue's AV flag from the protection registers): written in a window
   # (clk_b), read only from the next cycle on, as above
   set_false_path -hold -from $ristretto_cfg_2cycle -through [get_pins -hierarchical *u_cell/b]
+}
+# The early row register (rtl/bus_if.py, the address): row_early loads only at Q3 (its clock enable is the phase) and
+# row_shown loads a constant at Q1, so paths from E0 into them have until Q3, not the next falling edge (Q1): two
+# periods of the pin clock's falling edges. Their flip-flops are found as the drivers of the named nets.
+set ristretto_early [get_cells -quiet -of_objects [get_pins -quiet -of_objects [get_nets -quiet {bus1.row_early[*] bus1.row_shown}] -filter "direction == output"]]
+if {[llength $ristretto_early]} {
+  set_multicycle_path 2 -setup -end -to $ristretto_early
+  set_multicycle_path 1 -hold -end -to $ristretto_early
 }
