@@ -3,7 +3,9 @@
 # tests/hello.s and tests/system.s in lockstep with the ISS, SEEDS random programs (default 48) in lockstep, and the
 # compiled kernels of brew/benchmarks/opt at -O2 (exit status and output against the ISS), and the reset injection
 # test of the DRAM strobes (tb/reset_test.py on two kernels), and the DMA controller and refresh test (tb/dma_test.py,
-# tests/dma.s, four seeds), and the self-checking programs the ISS can't run (tb/selftest.py: tests/timer.s), for both the 1.5 um configuration and the FPGA one
+# tests/dma.s, four seeds), the split-bus test (tb/split_test.py, tests/split.s: four seeds with the external master
+# inferring the grant, two with it watching n_dack_0), and the self-checking programs the ISS can't run
+# (tb/selftest.py: tests/timer.s), for both the 1.5 um configuration and the FPGA one
 # (results/*-fpga.txt). VARIANTS="asic fpga" (the default) picks a subset. Results in build/results/.
 set -e
 R=$(cd "$(dirname "$0")/.." && pwd); B=$R/build
@@ -31,7 +33,10 @@ for V in ${VARIANTS:-asic fpga}; do
   python3 $R/tb/reset_test.py --sim $B/$OBJ-reset/simv $B/opt/memops-O2.elf $B/opt/matmul-O2.elf > $B/results/reset$SUF.txt || true
   $R/tb/build_sim.sh $B/$SV $B/$OBJ-dma +define+RISTRETTO_DMA_TEST $DEF
   (for s in 1 2 3 4; do python3 $R/tb/dma_test.py --sim $B/$OBJ-dma/simv --seed $s; done) > $B/results/dma$SUF.txt || true
-  for f in directed selftest random opt reset dma; do echo "$V $f: $(grep -c '^PASS' $B/results/$f$SUF.txt) pass, $(grep -c '^FAIL' $B/results/$f$SUF.txt) fail"; done
+  $R/tb/build_sim.sh $B/$SV $B/$OBJ-split +define+RISTRETTO_SPLIT_TEST $DEF
+  (for s in 1 2 3 4; do python3 $R/tb/split_test.py --sim $B/$OBJ-split/simv --seed $s; done
+   for s in 5 6; do python3 $R/tb/split_test.py --sim $B/$OBJ-split/simv --seed $s --watch-dack; done) > $B/results/split$SUF.txt || true
+  for f in directed selftest random opt reset dma split; do echo "$V $f: $(grep -c '^PASS' $B/results/$f$SUF.txt) pass, $(grep -c '^FAIL' $B/results/$f$SUF.txt) fail"; done
 done
 # the variants must run every program in the same number of cycles
 for f in directed random opt; do

@@ -40,6 +40,21 @@ sysv = sysv.replace(a, "\tlogic dram_sample_clk = 1'b1;\n\talways #5 dram_sample
 a = "\talways_ff @(posedge clk) row_addr <= ( ~ brew_if_n_nren & prev_n_nren ? brew_if_addr : row_addr);\n"
 assert a in sysv
 sysv = sysv.replace(a, "\talways @(negedge brew_if_n_nren) begin #5; row_addr <= brew_if_addr; end\n")
+# The split-bus bench (RISTRETTO_SPLIT_TEST) puts the system's DRAM on n_ras_b, the program's bank; bank A is the
+# VRAM in fpga_top, behind isolation switches (see split_devices below)
+for a in ("\t\t.n_ras(brew_if_n_ras_a),\n",):
+    assert sysv.count(a) == 2
+    sysv = sysv.replace(a, "\t\t.n_ras(dram_n_ras),\n")
+a = "\tassign brew_if_data_in = ( ~ ext_if_n_ras_a"      # FpgaSystem's (not the address decoder's)
+assert sysv.count(a) == 1
+i = sysv.index(a); j = sysv.index("\n", i)
+line = sysv[i:j]
+assert "ext_if_n_ras_a" in line
+sysv = sysv[:i] + line.replace("ext_if_n_ras_a", "ext_if_dram_n_ras") + sysv[j:]
+a = "\tlogic ext_if_n_ras_b;\n"
+assert sysv.count(a) == 1
+sysv = sysv.replace(a, a + "`ifdef RISTRETTO_SPLIT_TEST\n\twire dram_n_ras = brew_if_n_ras_b;\n\twire ext_if_dram_n_ras = ext_if_n_ras_b;\n"
+                    "`else\n\twire dram_n_ras = brew_if_n_ras_a;\n\twire ext_if_dram_n_ras = ext_if_n_ras_a;\n`endif\n", 1)
 (out / "fpga_system.sv").write_text(sysv)
 print(g.generate_uart("apb_uart.sv"))
 print(g.generate_gpio("apb_gpio.sv"))
@@ -122,6 +137,187 @@ dma_devices = """
     final begin $fdisplay(dma_fd, "refresh %0d %0d", refreshes, clocks); $fclose(dma_fd); end
 `endif
 """
+split_devices = r"""
+`ifdef RISTRETTO_SPLIT_TEST
+    // ---- split-bus bench (tb/split_test.py, tests/split.s). Bank A is the VRAM, shared with an external master
+    // ("Disco") on channel 0's pins (docs/cpu_espresso/dma.rst, "Split-bus support"); the program runs from bank B.
+    // isolation switches: the CPU's CAS, WE, address and data reach the VRAM side while n_dack_0 is high
+    wire sw_closed = ext_bus_n_dack[0];
+    wire v_ras = ext_bus_n_ras_a;                        // the shared RAS line (pull-up; see the RAS drivers above)
+    wire v_cas0 = sw_closed ? ext_bus_n_cas_0 : (disco_drv ? disco_cas : 1'b1);
+    wire v_cas1 = sw_closed ? ext_bus_n_cas_1 : 1'b1;   // Disco uses the low lane only
+    wire v_we = sw_closed ? ext_bus_n_we : (disco_drv ? disco_we : 1'b1);
+    wire [10:0] v_addr = sw_closed ? ext_bus_addr : disco_addr;
+    // the board's decode of Disco's register window from the CPU side: byte addresses 0x40000-0x40fff (the row
+    // latched when n_nren falls, as the system's decoder does)
+    logic [10:0] sel_row = 0;
+    logic sel_valid = 0;
+    always @(negedge ext_bus_n_nren) begin #5; sel_row = ext_bus_addr; sel_valid = 1; end
+    always @(posedge ext_bus_n_nren) sel_valid = 0;
+    wire n_reg_sel = !(sel_valid && sel_row == 11'h040);
+    // VRAM: page-mode DRAM, two byte lanes on the 8-bit bus; row latched 5 ns after RAS falls (the row address comes
+    // with RAS, as for the system's DRAM model), the column and write data when a CAS falls; read data from the
+    // CAS falling edge until 10 ns after it rises
+    logic [7:0] vram0 [0:262143];
+    logic [7:0] vram1 [0:262143];
+    logic [8:0] v_row = 0;
+    logic [7:0] v_q0 = 0, v_q1 = 0, r_q = 0;
+    logic v_oe0 = 0, v_oe1 = 0, r_oe = 0;
+    wire cpu_drv = sw_closed && ext_bus_data_out_en;
+    wire [7:0] v_data = v_oe0 ? v_q0 : v_oe1 ? v_q1 : r_oe ? r_q : disco_dout_en ? disco_dout : cpu_drv ? ext_bus_data_out : 8'h00;
+    assign cpu_data_in = (sw_closed && (v_oe0 || v_oe1 || r_oe)) ? v_data : ext_bus_data_in;
+    always @(negedge v_ras) begin #5; v_row = v_addr[8:0]; end
+    always @(negedge v_cas0) if (!v_ras) begin
+        if (!v_we) vram0[{v_row, v_addr[8:0]}] <= v_data; else begin v_q0 <= vram0[{v_row, v_addr[8:0]}]; v_oe0 <= 1; end
+    end
+    always @(posedge v_cas0) begin #10; v_oe0 <= 0; end
+    always @(negedge v_cas1) if (!v_ras) begin
+        if (!v_we) vram1[{v_row, v_addr[8:0]}] <= v_data; else begin v_q1 <= vram1[{v_row, v_addr[8:0]}]; v_oe1 <= 1; end
+    end
+    always @(posedge v_cas1) begin #10; v_oe1 <= 0; end
+    // Disco's registers (16 bytes; byte address bit 0 = which CAS): 0 control (bit 0: request the bus), 1 status
+    // (read only: bit 0 requesting, bit 1 owning the bank), 2..15 scratch
+    logic [7:0] dregs [0:15];
+    initial for (int i = 0; i < 16; i++) dregs[i] = 0;
+    wire [3:0] reg_idx = {v_addr[2:0], v_cas0};
+    always @(negedge v_cas0 or negedge v_cas1) if (!n_reg_sel) begin
+        if (!v_we) begin if (reg_idx != 1) dregs[reg_idx] <= v_data; end
+        else begin r_q <= reg_idx == 1 ? {6'b0, disco_owned, disco_drq} : dregs[reg_idx]; r_oe <= 1; end
+    end
+    always @(posedge v_cas0 or posedge v_cas1) begin #10; r_oe <= 0; end
+
+    // Disco: runs on the pin clock, its cycle every other edge, at a random phase against the CPU's. Once enabled
+    // (register 0), it requests after a random gap, infers the grant (two cycles after drq, RAS and its register
+    // select seen high at two consecutive edges; or, with +disco_watch_dack, n_dack_0 low), drives the VRAM side,
+    // runs a page-mode burst of 1..16 beats (random reads and writes) in rows 0x100-0x1ff, raises RAS, releases the
+    // lines a cycle later, and drops drq the cycle after that. Address and data change at its cycle edge, the
+    // strobes half a cycle later.
+    logic dph = 0;
+    always @(posedge clk16) dph <= ~dph;
+    logic dsel;
+    bit watch_dack;
+    initial begin dsel = $urandom & 1; watch_dack = $test$plusargs("disco_watch_dack"); end
+    integer dst = 0, gap = 50, age = 0, free_n = 0, beats = 0, nbeats = 0, owned_t = 0;
+    logic [8:0] d_row = 0, d_col = 0;
+    logic d_write = 0, d_strobe = 0, d_ras_fall = 0;
+    logic [7:0] shadow [0:131071];
+    bit shadow_ok [0:131071];
+    longint d_reads = 0, d_writes = 0, d_bad = 0, d_grants = 0, d_max_grant = 0;
+    always @(posedge clk16) if (dph == dsel) begin
+        d_strobe <= 0;
+        d_ras_fall <= 0;
+        if (disco_cas == 0) begin                        // a beat ends: CAS rises at this edge
+            disco_cas <= 1;
+            if (!d_write) begin
+                d_reads <= d_reads + 1;
+                if (shadow_ok[{d_row[7:0], d_col}] && v_data != shadow[{d_row[7:0], d_col}]) d_bad <= d_bad + 1;
+            end
+        end
+        case (dst)
+        0: if (dregs[0][0]) begin
+               if (gap > 0) gap <= gap - 1;
+               else begin disco_drq <= 1; age <= 0; free_n <= 0; dst <= 1; end
+           end
+        1: begin
+               age <= age + 1;
+               free_n <= (v_ras && n_reg_sel) ? free_n + 1 : 0;
+               if (watch_dack ? !ext_bus_n_dack[0] : (age >= 1 && free_n >= 1 && v_ras && n_reg_sel)) begin
+                   disco_ras_en <= 1; disco_ras <= 1; disco_drv <= 1;   // drive RAS high, the lines, the row
+                   d_row <= 9'h100 | ($urandom & 9'hff);
+                   disco_addr <= {2'b0, 9'h100 | ($urandom & 9'hff)};
+                   disco_owned <= 1; owned_t <= 0; d_grants <= d_grants + 1;
+                   nbeats <= 1 + ($urandom % 16); beats <= 0;
+                   dst <= 2;
+               end
+           end
+        2: begin disco_addr <= {2'b0, d_row}; d_ras_fall <= 1; dst <= 3; end   // (row latched: RAS falls below)
+        3: begin                                         // a beat: column, direction, data; CAS falls below
+               d_col <= $urandom & 9'h1ff;
+               d_write <= $urandom & 1;
+               d_strobe <= 1;
+               beats <= beats + 1;
+               dst <= (beats + 1 == nbeats) ? 4 : 3;
+           end
+        4: dst <= 5;                                     // RAS rises below
+        5: begin disco_ras_en <= 0; disco_drv <= 0; disco_dout_en <= 0; dst <= 6; end
+        6: begin disco_drq <= 0; disco_owned <= 0; gap <= 5 + ($urandom % 200); dst <= 0;
+                 if (owned_t > d_max_grant) d_max_grant <= owned_t; end
+        endcase
+        if (disco_owned) owned_t <= owned_t + 1;
+    end
+    // the column, direction and write data of a beat follow d_col / d_write at the cycle edge (above: set with
+    // nonblocking assignments, so take them here a moment later, still a quarter cycle before CAS falls)
+    always @(posedge clk16) if (dph == dsel) begin
+        #2;
+        if (d_strobe) begin
+            disco_addr <= {2'b0, d_col};
+            disco_we <= !d_write;
+            disco_dout <= d_row[7:0] ^ d_col[7:0] ^ 8'h5a ^ d_writes[7:0];
+            disco_dout_en <= d_write;
+        end
+    end
+    // half a cycle later: the strobes
+    always @(posedge clk16) if (dph != dsel) begin
+        if (d_ras_fall) disco_ras <= 0;
+        if (dst == 3 && d_strobe) begin
+            disco_cas <= 0;
+            if (d_write) begin
+                d_writes <= d_writes + 1;
+                shadow[{d_row[7:0], d_col}] <= disco_dout;
+                shadow_ok[{d_row[7:0], d_col}] <= 1;
+            end
+        end
+        if (dst == 5) disco_ras <= 1;
+    end
+
+    // checks, at every pin clock edge (and the RAS line's edges)
+    longint s_clocks = 0, v_rasdrv = 0, v_sw = 0, v_bank = 0, v_data_n = 0, v_io = 0, v_trp = 0, v_tras = 0;
+    integer split_fd;
+    initial split_fd = $fopen("split_log.txt", "w");
+    longint s_refresh = 0, min_trp = 1000000, min_tras = 1000000, v_dack = 0;
+    time t_sel_rise = 0;
+    logic s_prev_refresh = 0;
+    time t_rise = 0, t_fall = 0;
+    // (not while the system is in reset: until the core's reset has acted, its registers hold random start values)
+    always @(posedge clk16 or negedge clk16) if (!rst) begin
+        if (cpu_n_ras_a_en && disco_ras_en) v_rasdrv <= v_rasdrv + 1;
+        if ((disco_drv || disco_dout_en) && sw_closed) v_sw <= v_sw + 1;
+        if (!cpu_n_ras_a && !ext_bus_n_dack[0]) v_bank <= v_bank + 1;
+        if (int'(v_oe0) + int'(v_oe1) + int'(r_oe) + int'(disco_dout_en) + int'(cpu_drv) > 1) v_data_n <= v_data_n + 1;
+        if (!n_reg_sel && disco_owned) v_io <= v_io + 1;
+    end
+    always @(posedge clk) begin
+        s_clocks <= s_clocks + 1;
+        s_prev_refresh <= !cpu_n_ras_a && !cpu_n_ras_b;
+        if (!cpu_n_ras_a && !cpu_n_ras_b && !s_prev_refresh) s_refresh <= s_refresh + 1;
+    end
+    always @(negedge v_ras) begin
+        if (t_rise != 0 && $time - t_rise < min_trp) min_trp = $time - t_rise;
+        t_fall = $time;
+    end
+    always @(posedge v_ras) begin
+        if (t_fall != 0 && $time - t_fall < min_tras) min_tras = $time - t_fall;
+        t_rise = $time;
+    end
+    // the grant (n_dack_0 falling) comes at least a core cycle (80 ns) after RAS and the register select went
+    // inactive (docs/cpu_espresso/dma.rst: what an external master inferring the grant relies on)
+    always @(posedge n_reg_sel) t_sel_rise = $time;
+    always @(negedge ext_bus_n_dack[0]) if (!rst && (!v_ras || !n_reg_sel || $time - t_rise < 80 || $time - t_sel_rise < 80)) begin
+        v_dack <= v_dack + 1;
+        if (v_dack < 10) $fdisplay(split_fd, "early grant at %0t: ras %0d (high since %0t), reg_sel %0d (high since %0t)",
+                                   $time, v_ras, t_rise, n_reg_sel, t_sel_rise);
+    end
+    final begin
+        $fdisplay(split_fd, "disco grants %0d reads %0d writes %0d bad %0d max_grant %0d phase %0d watch_dack %0d",
+                  d_grants, d_reads, d_writes, d_bad, d_max_grant, dsel, watch_dack);
+        $fdisplay(split_fd, "violations rasdrv %0d switch %0d bank %0d data %0d io %0d dack %0d", v_rasdrv, v_sw, v_bank,
+                  v_data_n, v_io, v_dack);
+        $fdisplay(split_fd, "ras min_trp %0d min_tras %0d", min_trp, min_tras);
+        $fdisplay(split_fd, "refresh %0d %0d", s_refresh, s_clocks);
+        $fclose(split_fd);
+    end
+`endif
+"""
 a = "    logic [3:0] drq;\n"
 assert a in top
 top = top.replace(a, a + "`ifdef RISTRETTO_DMA_TEST\n    logic [3:0] dma_drq;\n    logic [7:0] sys_data_out;\n    logic cpu_n_wait;\n`endif\n", 1)
@@ -130,10 +326,14 @@ assert a in top
 top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n        .dram_n_wait(cpu_n_wait),\n`else\n        .dram_n_wait(ext_bus_n_wait),\n`endif")
 a = "    assign drq = 1'h0;\n"
 assert a in top
-top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n    assign drq = dma_drq;\n`else\n    assign drq = 1'h0;\n`endif\n")
+top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n    assign drq = dma_drq;\n`elsif RISTRETTO_SPLIT_TEST\n"
+                    "    assign drq = {3'b0, disco_drq};\n`else\n    assign drq = 1'h0;\n`endif\n")
+a = "        .dram_data_in(ext_bus_data_in),\n"
+assert a in top
+top = top.replace(a, "`ifdef RISTRETTO_SPLIT_TEST\n        .dram_data_in(cpu_data_in),\n`else\n" + a + "`endif\n", 1)
 a = "    BrewV1Top brew ("
 assert a in top
-top = top.replace(a, dma_devices + a, 1)
+top = top.replace(a, dma_devices + split_devices + a, 1)
 a = ".brew_if_data_out(ext_bus_data_out),"
 assert a in top
 top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n        .brew_if_data_out(sys_data_out),\n`else\n        .brew_if_data_out(ext_bus_data_out),\n`endif")
@@ -154,7 +354,15 @@ for x in "ab":
 a = "    logic        ext_bus_n_ras_b;\n"
 assert a in top
 top = top.replace(a, a + "    logic        cpu_n_ras_a, cpu_n_ras_a_en, cpu_n_ras_b, cpu_n_ras_b_en;\n"
+                  "`ifdef RISTRETTO_SPLIT_TEST\n"
+                  "    logic        disco_drq = 0, disco_ras = 1, disco_ras_en = 0, disco_drv = 0, disco_cas = 1, disco_we = 1;\n"
+                  "    logic        disco_dout_en = 0, disco_owned = 0;\n"
+                  "    logic [10:0] disco_addr = 0;\n"
+                  "    logic [7:0]  disco_dout = 0, cpu_data_in;\n"
+                  "    assign ext_bus_n_ras_a = (cpu_n_ras_a_en ? cpu_n_ras_a : 1'b1) & (disco_ras_en ? disco_ras : 1'b1);\n"
+                  "`else\n"
                   "    assign ext_bus_n_ras_a = cpu_n_ras_a_en ? cpu_n_ras_a : 1'b1;    // pull-up\n"
+                  "`endif\n"
                   "    assign ext_bus_n_ras_b = cpu_n_ras_b_en ? cpu_n_ras_b : 1'b1;\n", 1)
 (out / "fpga_top.sv").write_text(top)
 top = (fa / "sim_top.sv").read_text()

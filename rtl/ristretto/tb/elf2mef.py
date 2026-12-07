@@ -5,12 +5,13 @@ bench. Address bits 31..28 (wait states) are ignored, as on the bus. Unused byte
 
 The system's DRAM model (anachron/rtl/espresso/fpga_system.py, Dram) indexes its array with the row and column it
 latched, {row[8:0], col[8:0]}; with the bus's address multiplexing (memory.rst) that is word-address bits
-{17, 15..8, 16, 7..0}, not the linear word address, so the images are laid out that way. Only bank A (n_ras_a) is
-connected, and with the reset value of bus_if_cfg_reg (bank size 0) word-address bit 16 selects bank B: without
-reconfiguring, the first 128 KB of DRAM are usable."""
+{17, 15..8, 16, 7..0}, not the linear word address, so the images are laid out that way. With the reset value of
+bus_if_cfg_reg (bank size 0) word-address bit 16 selects the bank: the first 128 KB are bank A (n_ras_a), the next
+128 KB bank B. The system's DRAM is connected to one of them (bank A, or bank B in the split-bus bench); the same
+image serves both, since the bank bit is part of the index."""
 import struct, sys, os
 ROM_BASE, ROM_SIZE = 0x0000_0000, 8 * 1024        # the board's ROM (the ISS models 64 KB)
-RAM_BASE, RAM_SIZE = 0x0800_0000, 128 * 1024       # bank A at the default bank size (the ISS models 1 MB)
+RAM_BASE, RAM_SIZE = 0x0800_0000, 256 * 1024       # banks A and B at the default bank size (the ISS models 1 MB)
 LANE_ENTRIES = 1 << 18                               # the model's array, per byte lane
 
 def dram_index(word):
