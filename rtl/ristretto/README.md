@@ -1,19 +1,21 @@
 # Ristretto
 
-A second implementation of the Brew ISA for the Anachron system, written from scratch to be small: Espresso's
-external interface (`BrewV1Top`: the DRAM / non-DRAM bus, `drq`, `n_int`; parameters `nram_base`, `has_multiply`,
-`has_shift`) in about half of Espresso's area on the 1.5 µm library (`../../../pdk_15`), for an 8 MHz core clock (the `clk` pin carries 16 MHz: `doc/design.md`, "Clocking").
+An implementation of the Brew ISA for the Anachron system, written from scratch to be small: the Anachron system
+interface (`doc/system.md`: the DRAM / non-DRAM bus, DMA with split-bus operation, refresh, timer, `n_int`;
+`BrewV1Top` with parameters `nram_base`, `has_multiply`, `has_shift` and more) in about 29 mm² of cells on the 1.5 µm
+library (`../../../pdk_15`), for an 8 MHz core clock (the `clk` pin carries 16 MHz: `doc/design.md`, "Clocking").
 Two pipeline stages: a fetch unit that bursts instruction words into an 8-word queue, and an execute stage that
-decodes, reads registers, computes and writes back in one cycle straight out of the queue. No timer, DMA or event
-counters yet (extension ports are in place).
+decodes, reads registers, computes and writes back in one cycle straight out of the queue. No event counters.
 
 | Path | Contents |
 |---|---|
 | `doc/spec.md` | what Ristretto implements, with the ISS as the primary source |
+| `doc/system.md` | the system interface: pins, clock, memory interface, memory map, exceptions, CSRs, DMA, refresh, timer |
+| `doc/timing/` | the bus timing diagrams of `system.md` (WaveDrom sources and SVGs) and their tools: `extract.sh` regenerates them from a simulation (`cycles.s`, `gen.py`, `render.sh`; the pin log is `-DRISTRETTO_PINLOG` in `tb/gen_system.py`) |
 | `doc/design.md` | the microarchitecture |
 | `doc/iss_followups.md` | places where the ISS (or the toolchain) should say more |
 | `rtl/` | Silicon sources: `ristretto.py` (top, `python3 ristretto.py OUT.sv` generates SystemVerilog for the 1.5 µm library, `python3 ristretto.py OUT.sv 8 4 0 0 0 0 4 1 1 0 4 0` for FPGAs: no latches, clock gates or library cells, clock enables instead of gated clocks), `execute.py` (the execute stage's control and write-back) with its units `decode.py`, `alu.py` (operands, logic, `Adder`, `Shifter`), `branch.py`, `pc_unit.py`, `mem_unit.py` (also the multiplier's registers; `mul_bits`, 11th CLI argument after the output file, default 4), `csr_unit.py`, `regfile.py`; `fetch.py`, `bus_if.py`, `dma.py` (DMA controller, `dma_channels`: 7th CLI argument, 0 for none), `refresh.py` (refresh generator, `refresh`: 8th), `timer.py` (timer, `timer`: 9th), `split_bus.py` (split-bus operation of channel 0's pins: `spltbus_cfg`, CSR 0x0500, and the request input; `split_bus`: 13th, default on), `cells.py` (explicit library cells), `rt_types.py` |
-| `tb/` | test bench: `gen_system.py` (the Anachron FPGA system from `../espresso`'s system sources), `build_sim.sh` (Verilator), `elf2mef.py` (memory images), `run.py` (runs programs against the ISS, `--lockstep` compares every instruction), `reset_test.py` (resets injected in every bus state: the RAS/CAS/WE protocol), `dma_test.py` (DMA controller and refresh: `tests/dma.s` against test-bench DMA devices, `-DRISTRETTO_DMA_TEST`), `selftest.py` (self-checking programs the ISS can't run: `tests/timer.s`) |
+| `tb/` | test bench: `gen_system.py` (the Anachron FPGA system: ROM, DRAM model, UART, GPIO), `build_sim.sh` (Verilator), `elf2mef.py` (memory images), `run.py` (runs programs against the ISS, `--lockstep` compares every instruction), `reset_test.py` (resets injected in every bus state: the RAS/CAS/WE protocol), `dma_test.py` (DMA controller and refresh: `tests/dma.s` against test-bench DMA devices, `-DRISTRETTO_DMA_TEST`), `selftest.py` (self-checking programs the ISS can't run: `tests/timer.s`) |
 | `tests/` | `hello.s`, `system.s` (TASK mode, exceptions, protection), `gen_random.py` (random programs), `build_opt.sh` + `system.ld` (the C kernels of `brew/benchmarks/opt`) |
 | `scripts/` | `run_tests.sh` (everything), `synth15.sh` (area and timing on the 1.5 µm library), `io_timing.sh` + `ristretto_io.sdc` (DRAM pin timing of a synthesized netlist), `dram_margins.sh` (the same with estimated pad and board delays), `check_strobes.py` (glitch-free structure of the DRAM strobes); `synth15.sh` runs both |
 | `build/` | generated files and results (not sources) |
@@ -22,8 +24,7 @@ counters yet (extension ports are in place).
 
     scripts/run_tests.sh            # generate, build the test benches, run all tests on both configurations (~20 min)
     scripts/synth15.sh              # area and timing at 1.5 um (~30 s)
-    tb/build_sim.sh ../espresso/anacron_fpga/brew.sv build/obj-espresso    # the same system with Espresso
-    python3 tb/run.py --sim build/obj-espresso/simv PROG.elf
+    python3 tb/run.py PROG.elf      # run a program against the ISS (--lockstep: every instruction)
 
 The test bench runs the CPU inside the real Anachron FPGA system (ROM, DRAM model, UART, GPIO) as Verilated
 SystemVerilog, with random initial register values. Programs print through GPIO3 (0x20100) and exit through

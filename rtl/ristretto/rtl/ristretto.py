@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-Ristretto: a small implementation of the Brew ISA for the Anachron system (doc/spec.md, doc/design.md).
+Ristretto: a small implementation of the Brew ISA for the Anachron system (doc/spec.md, doc/system.md,
+doc/design.md).
 
-BrewV1Top has Espresso's ports and parameters, so it drops into the same system (anachron/rtl/espresso/fpga_top.sv).
+BrewV1Top's ports are the Anachron system's CPU interface (doc/system.md), so it drops into the Anachron FPGA system
+(fpga_top.sv; tb/gen_system.py).
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 
     python3 ristretto.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
@@ -47,8 +49,8 @@ class BrewV1Top(GenericModule):
                   clock_gating: bool = True, load_latches: bool = True,
                   dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True,
                   mul_bits: int = 4, gated_clocks: bool = True, split_bus: bool = True):
-        # page_bits is accepted for compatibility with Espresso's parameters; Ristretto's bursts stop at 512-byte
-        # DRAM pages
+        # page_bits is accepted and ignored (an older parameter of the system's CPU); Ristretto's bursts stop at
+        # 512-byte DRAM pages
         self.nram_base = nram_base
         self.has_multiply = has_multiply
         self.has_shift = has_shift

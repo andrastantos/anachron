@@ -1,7 +1,5 @@
 """
-Ristretto's DMA controller: up to 4 channels (cpu_espresso/dma.rst, csr_summary.rst, uarch.rst; written from the
-documentation, with Espresso's cpu_dma.py consulted only where the documentation is silent or contradicts itself:
-see doc/design.md, "DMA").
+Ristretto's DMA controller: up to 4 channels (doc/system.md, "DMA"; the implementation in doc/design.md, "DMA").
 
 Each channel transfers bytes between a peripheral (selected by its n_dack pin; it provides or takes the data on the
 bus) and memory (the controller generates the DRAM cycle and the address; it never touches the data): I/O to memory

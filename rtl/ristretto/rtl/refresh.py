@@ -1,5 +1,5 @@
 """
-Ristretto's DRAM refresh generator (cpu_espresso/uarch.rst, "Memory refresh"; bus_if_cfg_reg).
+Ristretto's DRAM refresh generator (doc/system.md, "Refresh"; bus_if_cfg_reg).
 
 A timer counts the refresh period, `divider` clock cycles (bus_if_cfg_reg bits 7..0, reset value 0x80: every 128
 cycles; 0 means 256), and every period another refresh is owed. The bus interface serves owed refreshes as RAS-only

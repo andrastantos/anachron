@@ -1,0 +1,114 @@
+{
+ "signal": [
+  {
+   "name": "clk",
+   "wave": "h.l.h.l.h.l.h.l.h.l.h.l.h.l.h.l.h.l.h.l."
+  },
+  {
+   "name": "cycle",
+   "wave": "=.......=.......=.......=.......=.......",
+   "data": [
+    "idle",
+    "dma_first",
+    "dma_wait",
+    "dma_last",
+    "idle"
+   ]
+  },
+  {
+   "name": "n_ras_a/b",
+   "wave": "h.......l.......................h......."
+  },
+  {
+   "name": "n_nren",
+   "wave": "h......................................."
+  },
+  {
+   "name": "a[10:0]",
+   "wave": "x.....=...=...........................x.",
+   "data": [
+    "row",
+    "col"
+   ]
+  },
+  {
+   "node": "..........A.....B......................."
+  },
+  {
+   "name": "n_dack_X",
+   "wave": "h.......l.......................h......."
+  },
+  {
+   "name": "dma_tc",
+   "wave": "l.......=.......................l.......",
+   "data": [
+    "1 on the last"
+   ]
+  },
+  [
+   "read",
+   {
+    "name": "n_we",
+    "wave": "x.......h..............................."
+   },
+   {
+    "name": "n_wait",
+    "wave": "x.....................h..x.............."
+   },
+   {
+    "name": "n_cas_0/1",
+    "wave": "h...............l...............h......."
+   },
+   {
+    "name": "d[7:0] (DRAM)",
+    "wave": "z...................=............z......",
+    "data": [
+     "r"
+    ]
+   },
+   {
+    "node": "................C...E..................."
+   }
+  ],
+  [
+   "write",
+   {
+    "name": "n_we",
+    "wave": "x.......l..............................."
+   },
+   {
+    "name": "n_wait",
+    "wave": "x.....................h..x.............."
+   },
+   {
+    "name": "n_cas_0/1",
+    "wave": "h.......................l.......h......."
+   },
+   {
+    "name": "d[7:0] (I/O)",
+    "wave": "z.......x...........=............z......",
+    "data": [
+     "w"
+    ]
+   },
+   {
+    "node": "....................F...H.......I......."
+   }
+  ]
+ ],
+ "edge": [
+  "A<->B t_ASC",
+  "C<->E t_CAC",
+  "F<->H t_DS",
+  "H<->I t_DH"
+ ],
+ "head": {
+  "text": "DMA cycles; no wait states"
+ },
+ "config": {
+  "hscale": 1
+ },
+ "foot": {
+  "text": "read: memory to I/O, the DRAM drives the data and the peripheral takes it as n_dack_X rises; write: I/O to memory, the peripheral drives it and the DRAM latches it as CAS falls"
+ }
+}

@@ -1,15 +1,15 @@
 # Ristretto: microarchitecture
 
-Goal: the Brew ISA as specified in `spec.md`, with Espresso's external interface, in about half of Espresso's cell
-area on the 1.5 µm library (`pdk_15/lib/vsclib_abn15.lib`: Espresso is 55.1 mm² of cells), at 8 MHz (125 ns).
+Goal: the Brew ISA as specified in `spec.md`, with the Anachron system interface of `system.md`, in about 27 mm² of
+cells on the 1.5 µm library (`pdk_15/lib/vsclib_abn15.lib`), at 8 MHz (125 ns).
 
 ## What the area is made of
 
 On the 1.5 µm library a flip-flop (`dfnt1v0x2`, no reset, no enable) is 18 tracks = 6,636 µm²; a 2-input mux is about
-4-5 tracks, a full adder about 9. Logic is cheap, storage is not: Espresso has 2,948 flip-flops (19.6 mm², 36% of its
-area), most of them pipeline registers, queue entries, DMA, timer and event counters. At 125 ns per cycle there is
-time for decode, register read, a 32-bit add and write-back in one cycle (Espresso's worst path is ~57 ns at the
-typical corner), so Ristretto spends logic depth instead of registers.
+4-5 tracks, a full adder about 9. Logic is cheap, storage is not: a deeply pipelined core
+spends most of its area on flip-flops (pipeline registers, queue entries). At 125 ns per cycle there is time for
+decode, register read, a 32-bit add and write-back in one cycle, so Ristretto spends logic depth instead of
+registers.
 
 ## Clocking
 
@@ -148,19 +148,16 @@ which still has 9.6 ns of slack at the slow corner).
 
 ## Bus interface
 
-Pin-compatible with Espresso (`cpu_espresso/external_bus_timing.rst`, `memory.rst`; the waveforms in Espresso's
-`bus_if.py` docstring) apart from the clock (the pin clock is twice Espresso's): DRAM page-mode bursts with two
-beats a cycle, two banks with the size and swap settings of
-`bus_if_cfg_reg`, RAS-only refresh (see "Refresh"), non-DRAM cycles (8-bit, internal wait states from address bits
-31..28 plus `n_wait`), DMA cycles and bus-master grants (see "DMA"). Requesters in priority order: refresh, DMA,
-data, fetch (`cpu_espresso/uarch.rst`).
+The Anachron memory interface (`system.md`, "Memory interface", "Bus interface"): DRAM page-mode bursts with two
+beats a cycle, two banks with the size and swap settings of `bus_if_cfg_reg`, RAS-only refresh (see "Refresh"),
+non-DRAM cycles (8-bit, internal wait states from address bits 31..28 plus `n_wait`), DMA cycles and bus-master
+grants (see "DMA"). Requesters in priority order: refresh, DMA, data, fetch.
 
-The bus interface is the one part that follows Espresso's closely: the pin waveforms fix its behaviour, and it was
-written from those waveforms and from the edge choices in Espresso's `bus_if.py` (read as documentation), so its
-state machine has Espresso's structure; its DMA and external-master states are Ristretto's own (see "DMA"). An
-independent design could save some of its area; not done yet.
+The state machine has one state per bus cycle phase (DRAM first/middle beats, precharge, refresh, non-DRAM first,
+wait and dual-byte states, DMA first/wait/last, external master), returning to idle between requests. A design with
+fewer states could save some of its area; not done yet.
 
-**Pin timing** (`rtl/bus_if.py`, "Pin timing"). The strobes change at E0 and E1, the column address and the write
+**Pin timing** (`rtl/bus_if.py`, "Pin timing"). Diagrams of every kind of bus cycle are in `system.md`, "Bus cycle timing". The strobes change at E0 and E1, the column address and the write
 data at Q1 and Q3, a quarter cycle (31 ns) from every strobe edge:
 - `n_cas_0` is low from E1 to the next E0, `n_cas_1` from that E0 to E1, as with the 8 MHz clock. Each is a pin-clock
   flip-flop (the DRAM window, loaded from `win_a_*`) ANDed with the non-DRAM strobe (a `clk_a` flip-flop: its inputs
@@ -312,15 +309,13 @@ the pin registers reset outside a burst (`brst`), the access's own registers (ad
 the bus is idle (`drst`). An immediate reset cut CAS0 short (a runt of ~2.7 ns while RAS was low: a byte written
 with whatever was on the bus). Checked with resets injected in every bus state (1 and 4 cycles; `tb/reset_test.py`, part of
 `run_tests.sh`): CAS low only with RAS low, RAS, WE and the data drive steady at CAS edges. Non-DRAM cycles and refresh are cut at the reset
-edge (clean edges). The test system's DRAM model no longer resets its row latch (`rtl/espresso/fpga_system.py`;
-a DRAM chip has no reset).
+edge (clean edges). The test system's DRAM model no longer resets its row latch (a DRAM chip has no reset).
 
 ## DMA
 
 A DMA controller of up to four channels (`rtl/dma.py`, parameter `dma_channels`, default 4; 0 leaves it out, and
-the `drq` pins are ignored, `n_dack` and `tc` inactive). Written from Espresso's documentation
-(`cpu_espresso/dma.rst`, `csr_summary.rst`, `uarch.rst`, `external_bus_timing.rst`); Espresso's code (`cpu_dma.py`,
-`bus_if.py`) was read only where the documentation is silent or contradicts itself, as listed below.
+the `drq` pins are ignored, `n_dack` and `tc` inactive). Its programming interface is in `system.md`, "DMA"; this
+section is the implementation.
 
 - **Transfers**: between a peripheral (selected by its `n_dack`; it drives or takes the data) and memory (the
   controller generates the DRAM cycle and the address, never the data): I/O to memory (a DRAM write) or memory to
@@ -340,19 +335,17 @@ the `drq` pins are ignored, `n_dack` and `tc` inactive). Written from Espresso's
   documented, "always used, even for DRAM"), `dma_last`. RAS, `n_dack` and `n_we` for the whole cycle; the data bus
   isn't driven. CAS: for a read (memory to I/O) from `dma_wait` on, so the DRAM's data is on the bus well before the
   peripheral takes it as `n_dack` rises; for a write (I/O to memory) only in `dma_last`, so the DRAM latches the
-  data when CAS falls after the wait states that gave the peripheral time to drive it. Espresso's CAS falls at the
-  start of the cycle for both, which its documentation marks as wrong for writes ("n_cas needs to be delayed until
-  data is ready on the data-bus"); Ristretto's write cycle is one cycle longer than its read cycle for that.
+  data when CAS falls after the wait states that gave the peripheral time to drive it. Both take the same
+  number of cycles (a write's CAS is a cycle shorter).
 - **Bus master** (a channel with `is_master`): its request is a bus request. The bus interface releases the bus
   (state `external`: `bus_en` low, every strobe inactive, the data bus not driven, the channel's `n_dack` low) for as
-  long as the request stays up (documented); a grant isn't taken back when software deactivates the channel, only
+  long as the request stays up; a grant isn't taken back when software deactivates the channel, only
   when the master drops its request. Refresh waits meanwhile (up to three owed refreshes are kept).
-- **Interrupt**: the OR of the pending bits, ORed into the core's interrupt request (documented: "a CPU interrupt is
-  raised"; Espresso's controller has the output, but its top level doesn't connect it).
+- **Interrupt**: the OR of the pending bits, ORed into the core's interrupt request.
 - **Reset**: like a DRAM burst, a DMA cycle under reset runs to its end (RAS and a read's CAS without runt pulses), but
   `n_dack` and `tc` drop at once (a peripheral mustn't be acknowledged under reset, nor by the random state after
   power-on: found by the DMA test with some seeds), and a write's CAS doesn't fall (a RAS-only cycle). A bus-master
-  grant ends at reset (Espresso's too); the master must release the bus on the same reset.
+  grant ends at reset; the master must release the bus on the same reset.
 
 CSRs (SCHEDULER mode only), all reset to 0:
 
@@ -364,21 +357,6 @@ CSRs (SCHEDULER mode only), all reset to 0:
 | `0x0303 + 4i` | `dma_cha_i_status` | R | 0 active, 1 req_pending, 2 int_pending |
 | `0x0310` | `dma_int_stat` | R/W1C | a pending bit per channel |
 
-Where the documentation was resolved (fixed in `cpu_espresso/dma.rst`, `pinout.rst` and `uarch.rst` on 2026-12-02):
-- `dma.rst` lists the registers at `0x400_0c00 + 4k` (memory-mapped offsets from an older design);
-  `csr_summary.rst` has CSRs `0x0300` ... `0x0310`, Ristretto's (and Espresso's) scheme.
-- `dma.rst`'s config table lists bit 2 twice (int_enable and is_master); the code numbers them 2 and 3 and shifts
-  the rest: high_priority 4, polarity 5, no-CDC 6. Ristretto uses the code's numbering.
-- Polarity: `dma.rst` calls the bit `req_active_low` (set: active low; reset 0: active high, as `pinout.rst`'s
-  "active high DMA request" says); the code calls it `req_polarity`, 1 = active high, so its reset value 0 means
-  active low. Ristretto follows the code (software written for Espresso works unchanged), and so does the
-  documentation now (`req_polarity`, 1 = active high, reset 0 = active low; `pinout.rst`: "programmable polarity").
-- `uarch.rst` gave `bus_if_cfg_reg` at `0x400_0800` (the same old map); it is CSR `0x0200`.
-- Espresso reads the config register back in another bit order and without int_enable; Ristretto reads it back as
-  written ("R/W").
-- Deactivation: not documented. Ristretto: a config write deactivates a channel (the documented programming order
-  is config, limit, address), which also stops a bus-master channel.
-
 **Tested** by `tb/dma_test.py` (in `run_tests.sh`, both configurations, four seeds of random power-on state):
 `tests/dma.s` drives all four channels against test-bench devices (`tb/gen_system.py`, under
 `RISTRETTO_DMA_TEST`): single-mode I/O to memory with its interrupt waking `woi`, burst memory to I/O with an active
@@ -387,17 +365,15 @@ priority, external wait states from a device (`n_wait`), CSR read-back, and a bu
 3,000 cycles for 30, checking every cycle that the core has let go. The script checks the program's result, the
 data every device received, `tc` (on each block's last transfer only), the transfer lengths, the arbitration order,
 the grants, and the refresh rate. The instruction-set simulator doesn't model DMA, so the program runs without the
-lockstep comparison. The test system (`rtl/espresso/fpga_system.py`) used to drive `n_wait` 0 when no device was
-selected, as in a DMA cycle, which hung any DMA cycle (Espresso's too); since 2026-12-02 it reads 1 then, as the
-board's pull-up would.
+lockstep comparison. The test system used to drive `n_wait` 0 when no device was selected, as in a DMA cycle, which
+hung any DMA cycle; since 2026-12-02 it reads 1 then, as the board's pull-up would.
 
 ## Refresh
 
 The refresh generator (`rtl/refresh.py`, parameter `refresh`, default on; without it the bus interface never
-refreshes): a timer counts `bus_if_cfg_reg` bits 7..0 cycles (reset value 0x80: every 128 cycles, as
-`cpu_espresso/uarch.rst` gives it; 0 means 256), and every period another refresh is owed; the bus interface serves
+refreshes): a timer counts `bus_if_cfg_reg` bits 7..0 cycles (reset value 0x80: every 128 cycles; 0 means 256), and every period another refresh is owed; the bus interface serves
 owed refreshes as RAS-only cycles on both banks at the highest priority, between its other cycles, and the 11-bit row
-counter moves on after each (wrapping after 2047, documented). Up to three owed refreshes are kept, so a long
+counter moves on after each (wrapping after 2047). Up to three owed refreshes are kept, so a long
 bus-master grant or burst doesn't lose any. `refresh_disable` (bit 8) stops the requests. Reading bits 7..0 returns
 the divider as written (the previous implementation, inside `bus_if.py`, returned the running count and refreshed
 every 129 cycles; benchmark cycle counts moved slightly with the exact period). The DMA test checks the rate: one
@@ -405,29 +381,10 @@ refresh per 128 cycles within 2%.
 
 ## Timer
 
-The timer (`rtl/timer.py`, parameter `timer`, default on). Its only documentation is three lines of
-`cpu_espresso/csr_summary.rst`; Espresso's `apb_timer.py` filled in the rest, and where the two disagree Ristretto
-does what Espresso does:
-
-- A 32-bit counter counts up every cycle from 0 to the limit and starts again at 0 (it reaches the limit every
-  limit + 1 cycles); every write of the limit restarts it at 0, also one with an unchanged value (code;
-  `csr_summary.rst` says so since 2026-12-08; `tests/timer.s` check 11).
-- While enabled, reaching the limit sets the interrupt pending bit (write 1 to clear), which is ORed into the
-  core's interrupt request (code: Espresso's top level ORs it with `n_int`).
-- CSRs (SCHEDULER mode only), all reset to 0: `0x0400` `timer_val_limit` (write: limit; read: current count),
-  `0x0401` `timer_int_status` (bit 0 pending, W1C), `0x0402` `timer_ctrl` (bit 0: the interrupt enabled).
-
-Discrepancies between the documentation and Espresso (Ristretto follows Espresso):
-- `timer_ctrl` bit 0 was documented as "when set, timer is enabled"; in Espresso the counter runs regardless and the
-  bit only gates the interrupt (the tick that sets the pending bit). Resolved 2026-12-08: Espresso's behaviour is the
-  intended one, and `csr_summary.rst` now says "the timer interrupt is enabled (the counter runs regardless)".
-- The register names: documented `timer_val_limit` / `timer_int_status`, in Espresso's code `timer_cnt_limit` /
-  `timer_int_stat` (Ristretto uses the documented names; no behaviour depends on them).
-- Not a disagreement, but undocumented: Espresso decodes only CSR address bits 15..8 and 1..0, so its timer answers
-  at every address `0x04xx` (aliases), with a fourth, empty register at offset 3. Ristretto decodes the three
-  documented addresses exactly; other `0x04xx` addresses are unknown CSRs, as anywhere else.
-- Implied by the documented reset values, not stated: with the limit at 0 the count stays 0 and an enabled timer
-  interrupts every cycle, so software sets the limit before enabling.
+The timer (`rtl/timer.py`, parameter `timer`, default on); its behaviour and registers are in `system.md`, "Timer".
+The counter's next value is 0 when it reaches the limit or when the limit is written, otherwise count + 1; the
+pending bit is set by reaching the limit while the interrupt is enabled and cleared by writing 1. The three CSRs
+(`0x0400` - `0x0402`) are decoded exactly.
 
 Tested by `tests/timer.s` (run by `tb/selftest.py`, without the ISS comparison: the ISS doesn't know these CSRs):
 reset values, counting below the limit and the restart by a limit write, the wrap, no interrupt while disabled,
@@ -443,7 +400,6 @@ implemented). `n_int` is
 synchronized with two flip-flops, and so is the reset: every register resets synchronously, so `rst` must meet
 setup and hold like data and reach all registers in the same cycle; the two flip-flops (without reset) delay its
 assertion and release by two cycles, and everything else resets from their output (`trace_rst` for test benches).
-Espresso's `BrewV1Top` has the same synchronizer.
 
 ## Configuration registers in latches
 
@@ -534,8 +490,7 @@ Measured (2026-12-03; opt kernels against k = 1, area typical; all sizes meet ti
 | 16 | 3 | 31.38, 97,042 | 35.31 | -11.5% / -7.6% | +5.8 ns |
 | 32 | 2 | 33.61, 103,106 | 37.74 | -11.7% / -7.7% | +3.9 ns |
 
-With k = 4: `fir_q15` -43%, `bitops` -27%, `matmul` -20%, `int64` -19%; Ristretto takes 21.6% fewer cycles than
-Espresso (13.4% with k = 1). Beyond 4 bits the returns flatten (multiplies stop being the bottleneck). The flat
+With k = 4: `fir_q15` -43%, `bitops` -27%, `matmul` -20%, `int64` -19%. Beyond 4 bits the returns flatten (multiplies stop being the bottleneck). The flat
 totals vary by about ±0.5 mm² between synthesis runs; the per-module totals are steadier.
 
 To do: FPGA builds should multiply with a plain `x * y` (one or two steps) that the tool maps onto DSP blocks; the
@@ -544,7 +499,7 @@ LUTs. `run_tests.sh` compares cycle counts between the two configurations, which
 
 ## Parameters
 
-`nram_base`, `has_multiply`, `has_shift` (as Espresso); `queue_words`, `min_burst` (fetch); `rf_latches`,
+`nram_base` (`system.md`, "Memory map"), `has_multiply`, `has_shift`; `queue_words`, `min_burst` (fetch); `rf_latches`,
 `queue_latches`, `clock_gating`, `load_latches` (the 1.5 µm structures: latch register file, latch fetch queue,
 clock-gated registers, latch load registers; all default on), `dma_channels` (DMA controller, 0-4, default 4),
 `refresh` (refresh generator, default on), `timer` (default on; CLI arguments 7, 8 and 9 after the output file,

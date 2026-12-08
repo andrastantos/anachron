@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """gen_system.py OUTDIR: generate the Anachron FPGA system around the CPU (FpgaSystem: ROM, DRAM model, APB; the
-UART and GPIOs) from anachron/rtl/espresso's system sources, plus a copy of fpga_top.sv and a simulation top
-(sim_top.sv without the waveform dump), into OUTDIR. The CPU (module BrewV1Top) comes from elsewhere: Espresso's
-brew.sv or Ristretto's ristretto.sv. Memory images are read at simulation time from rom.mef, dram.0.mef and dram.1.mef
+UART and GPIOs) from the Anachron system sources (for now in ../../espresso), plus a copy of fpga_top.sv and a
+simulation top (sim_top.sv without the waveform dump), into OUTDIR. The CPU (module BrewV1Top) comes from elsewhere:
+Ristretto's ristretto.sv. Memory images are read at simulation time from rom.mef, dram.0.mef and dram.1.mef
 in the current directory (one hex byte per line; dram.0 holds the even bytes, dram.1 the odd ones).
-Sizes: the board's 8 KB ROM (the ISS's espresso model has 64 KB), 512 KB DRAM (256 KB per byte lane: 9 row and 9 column bits; the ISS has 1 MB)."""
+Sizes: the board's 8 KB ROM (the ISS's system model has 64 KB), 512 KB DRAM (256 KB per byte lane: 9 row and 9 column bits; the ISS has 1 MB)."""
 import sys, os, shutil, re
 from pathlib import Path
 here = Path(__file__).resolve().parent
-espresso = here.parent.parent / "espresso"
+sysdir = here.parent.parent / "espresso"   # the Anachron system sources (for now beside Ristretto)
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
-sys.path.insert(0, str(espresso))
+sys.path.insert(0, str(sysdir))
 os.chdir(out)                  # importing gen_anacron_fpga creates its target directory in the current directory
 import gen_anacron_fpga as g
 g.target_dir = str(out)
@@ -28,7 +28,7 @@ print(g.generate_system("fpga_system.sv", rom_content=str(init / "rom.mef"), dra
 # ~clk2 (at a quarter cycle's spacing) and latch the address and write data at the second: up to 3/8 of a cycle after
 # the strobe fell, after the next column has come. Here they sample at ~10 ns spacing instead (a real DRAM latches at
 # the strobe's edge). The non-DRAM decoder took the row at the clock edge after n_nren fell, the end of the row-phase
-# cycle, which only worked by a zero-delay race with the clock in Espresso's address multiplexer; here it takes it
+# cycle, which only worked by a zero-delay race with the clock in the CPU's address multiplexer; here it takes it
 # when n_nren falls, as a board's latch controlled by n_nren would (the row is on the pins from a quarter cycle
 # before; the row-setup check below enforces that).
 sysv = (out / "fpga_system.sv").read_text()
@@ -59,7 +59,7 @@ sysv = sysv.replace(a, a + "`ifdef RISTRETTO_SPLIT_TEST\n\twire dram_n_ras = bre
 (out / "fpga_system.sv").write_text(sysv)
 print(g.generate_uart("apb_uart.sv"))
 print(g.generate_gpio("apb_gpio.sv"))
-fa = espresso / "anacron_fpga"
+fa = sysdir / "anacron_fpga"
 # fpga_top.sv, with DMA test devices under RISTRETTO_DMA_TEST (tb/dma_test.py, tests/dma.s): the system ties drq to 0
 # and has no DMA peripherals. One device per channel, each logging into dma_log.txt:
 #   0: I/O to memory, single mode: a 2-cycle request pulse every 40 cycles (active high, asynchronous); drives
@@ -98,7 +98,11 @@ dma_devices = """
     assign dma_drq[3] = live >= 20 && dev3_state != 2;               // a master holds its request while it has the bus
     // n_wait: the system's (1 when no device is selected: the board's pull-up), except that device 2 holds it low for
     // the first 3 cycles of each of its transfers (external wait states)
+`ifdef RISTRETTO_PINLOG
+    assign cpu_n_wait = !pinlog_wait && ext_bus_n_wait && !(!ext_bus_n_dack[2] && (prev_dack[2] || dack_len[2] < 3));
+`else
     assign cpu_n_wait = ext_bus_n_wait && !(!ext_bus_n_dack[2] && (prev_dack[2] || dack_len[2] < 3));
+`endif
     assign sys_data_out = !ext_bus_n_dack[0] ? dev0_data : !ext_bus_n_dack[2] ? dev2_data : ext_bus_data_out;
     always @(posedge clk) if (rst) live <= 0; else if (live < 20) live <= live + 1;
     always @(posedge clk) if (live >= 20) begin
@@ -141,7 +145,7 @@ dma_devices = """
 split_devices = r"""
 `ifdef RISTRETTO_SPLIT_TEST
     // ---- split-bus bench (tb/split_test.py, tests/split.s). Bank A is the VRAM, shared with an external master
-    // ("Disco") on channel 0's pins (docs/cpu_espresso/dma.rst, "Split-bus support"); the program runs from bank B.
+    // ("Disco") on channel 0's pins (doc/system.md, "Split-bus support"); the program runs from bank B.
     // isolation switches: the CPU's CAS, WE, address and data reach the VRAM side while n_dack_0 is high
     wire sw_closed = ext_bus_n_dack[0];
     wire v_ras = ext_bus_n_ras_a;                        // the shared RAS line (pull-up; see the RAS drivers above)
@@ -300,7 +304,7 @@ split_devices = r"""
         t_rise = $time;
     end
     // the grant (n_dack_0 falling) comes at least a core cycle (80 ns) after RAS and the register select went
-    // inactive (docs/cpu_espresso/dma.rst: what an external master inferring the grant relies on)
+    // inactive (doc/system.md: what an external master inferring the grant relies on)
     always @(posedge n_reg_sel) t_sel_rise = $time;
     always @(negedge ext_bus_n_dack[0]) if (!rst && (!v_ras || !n_reg_sel || $time - t_rise < 80 || $time - t_sel_rise < 80)) begin
         v_dack <= v_dack + 1;
@@ -358,7 +362,35 @@ row_setup = """
         end
     end
 """
-top = top.replace(a, dma_devices + split_devices + row_setup + a, 1)
+# Pin log for the timing diagrams (doc/timing/extract.sh; with RISTRETTO_DMA_TEST): every external bus pin into
+# pins.txt in the middle of each quarter core cycle (10 ns after each pin clock edge), one line per sample: time, clk16,
+# n_ras_a, n_ras_b, n_nren, n_cas_0, n_cas_1, address (hex), n_we, data_out_en, data out, data in (hex), n_wait (as the
+# CPU sees it), tc,
+# bus_en, n_dack[3:0], drq[3:0]. Plus a device that makes an external wait state: in a non-DRAM cycle whose row is
+# 0x080 (byte address bits 22..12, e.g. 0x2008_0000), it holds n_wait low from E1 of the third cycle (the cycle after
+# one internal wait state) through the E0 that ends it.
+pinlog = """
+`ifdef RISTRETTO_PINLOG
+    integer pinlog_fd;
+    initial pinlog_fd = $fopen("pins.txt", "w");
+    always @(clk16) begin
+        #10;
+        $fwrite(pinlog_fd, "%0d %b %b %b %b %b %b %03x %b %b %02x %02x %b %b %b %04b %04b\\n", $time, clk16,
+                ext_bus_n_ras_a, ext_bus_n_ras_b, ext_bus_n_nren, ext_bus_n_cas_0, ext_bus_n_cas_1, ext_bus_addr,
+                ext_bus_n_we, ext_bus_data_out_en, ext_bus_data_out, ext_bus_data_in, cpu_n_wait, ext_bus_tc,
+                ext_bus_bus_en, ext_bus_n_dack, drq);
+    end
+    logic [10:0] pinlog_row;
+    integer pinlog_cnt = 0;
+    logic pinlog_wait = 0;
+    always @(negedge ext_bus_n_nren) pinlog_row = ext_bus_addr;
+    always @(posedge clk16) begin
+        pinlog_cnt <= ext_bus_n_nren ? 0 : pinlog_cnt + 1;
+        pinlog_wait <= !ext_bus_n_nren && pinlog_row == 11'h080 && pinlog_cnt == 4;
+    end
+`endif
+"""
+top = top.replace(a, pinlog + dma_devices + split_devices + row_setup + a, 1)
 a = ".brew_if_data_out(ext_bus_data_out),"
 assert a in top
 top = top.replace(a, "`ifdef RISTRETTO_DMA_TEST\n        .brew_if_data_out(sys_data_out),\n`else\n        .brew_if_data_out(ext_bus_data_out),\n`endif")
@@ -369,8 +401,7 @@ a = "    BrewV1Top brew (\n        .clk(clk),\n"
 assert a in top
 top = top.replace(a, "    BrewV1Top brew (\n        .clk(clk16),\n", 1)
 # The RAS pins as the board has them: each a line with a pull-up, driven by the CPU while its n_ras_X_en is high, and
-# read back into n_ras_X_in. (Espresso's BrewV1Top has no RAS enables or inputs: a system built around brew.sv needs
-# these connections undone.)
+# read back into n_ras_X_in.
 for x in "ab":
     a = f"        .dram_n_ras_{x}(ext_bus_n_ras_{x}),\n"
     assert a in top

@@ -2,11 +2,11 @@
 """run.py [--sim OBJDIR/simv] [--seed N] [--timeout-ns N] [-v] PROG.s|PROG.elf ...
 
 Runs each program on the Anachron system test bench (a Verilated CPU in the FPGA system, see build_sim.sh) and on
-the ISS (brew-none-elf-run --model espresso --environment operating), and compares what both print through GPIO3 and
+the ISS (brew-none-elf-run --model espresso --environment operating: its Anachron system model), and compares what both print through GPIO3 and
 the exit code written to GPIO4 / simctl. A .s file is assembled and linked first (.reset at 0, in ROM; .text at 0x08000000, in DRAM; .task, for TASK-mode code, at 0x08004000). Prints one
 line per program: PASS/FAIL, the system's cycle count and the ISS's instruction count. Exit status 1 if any failed.
 
-The default simulator is build/obj-ristretto/simv; pass --sim build/obj-espresso/simv for Espresso.
+The default simulator is build/obj-ristretto/simv; --sim picks another build (e.g. build/obj-ristretto-fpga/simv).
 
 --lockstep (Ristretto built with +define+RISTRETTO_TRACE): also compares every retired instruction with the ISS's
 --trace-insn: the PC and the register written (index and value), and reports the first difference.

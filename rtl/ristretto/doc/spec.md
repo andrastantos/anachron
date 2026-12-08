@@ -1,19 +1,18 @@
 # Ristretto: what it implements
 
-Ristretto is a second implementation of the Brew ISA in the Anachron system, written from scratch to be smaller than
-Espresso. This document is the contract it is built and tested against. It is not an ISA description: the ISA is in
+Ristretto is an implementation of the Brew ISA for the Anachron system, written from scratch to be small. This document is the contract it is built and tested against. It is not an ISA description: the ISA is in
 `brew/docs_src`.
 
 **Sources, in order of precedence:**
 
 1. The instruction-set simulator (ISS), `brew-binutils-gdb`: `opcodes/brew-decode.c` (`brew_sim_insn`: every
    instruction's semantics), `sim/brew/interp.c` (`sim_engine_run`, `step`: instruction stepping, exceptions, mode
-   changes), `sim/brew/models.c` (the `espresso` model: memory map, protection, CSRs). The reference run is
+   changes), `sim/brew/models.c` (the Anachron system model, named `espresso`: memory map, protection, CSRs). The
+   reference run is
    `brew-none-elf-run --model espresso --environment operating`.
-2. The Espresso system documents, `anachron/docs/cpu_espresso` (exceptions, CSRs, address translation, boot,
-   memory interface, bus timing, pinout), and the ISA documents in `brew/docs_src`.
-3. Espresso's RTL, read as documentation only where 1 and 2 are silent. Every such case is listed in
-   `iss_followups.md`: it marks a place where the ISS should say more.
+2. The system interface, `system.md` (pins, clock, memory interface, memory map, exceptions, CSRs, peripherals),
+   and the ISA documents in `brew/docs_src`. Where the ISS is silent and `system.md` had to decide, the case is
+   listed in `iss_followups.md`: it marks a place where the ISS should say more.
 
 Behaviour is defined at the architectural level: results, memory contents, exceptions and their CSR values, mode
 changes. Cycle timing is free (the ISS has none) except for the external bus protocol, which must be what the
@@ -73,7 +72,7 @@ two's complement, wrapping.
 Branch offsets: `E` with its LSB moved to bit 16 (`brew_unmunge_address`): range −65536 … +65534, relative to the
 branch's own address.
 
-**Not implemented** (raise `exc_unknown_inst`, as on Espresso): `popcnt` (`.07.`), `1 /` (`.08.`), `rsqrt`
+**Not implemented** (raise `exc_unknown_inst`): `popcnt` (`.07.`), `1 /` (`.08.`), `rsqrt`
 (`.09.`), every type instruction (`.0c.`, `.0d.`, `.0e.`, `.a..`, `80ef`, `90ef`, bulk type load/store `.e0.` …
 `.e3.`, `.f0.` … `.f3.`), and every other `UNKNOWN` encoding of `brew_sim_insn`. Multiply (all `.9..` forms) and
 shifts (`.6..` … `.8..`) raise it too when the core is built without them (`has_multiply`, `has_shift`), and
@@ -88,8 +87,8 @@ shifts (`.6..` … `.8..`) raise it too when the core is built without them (`ha
   entered TASK mode). `$tpc` keeps pointing at the excepting instruction (also for `syscall`: the scheduler steps
   over it).
 - An exception in SCHEDULER mode: `csr_ecause` and `csr_eaddr` as above, then execution restarts at address 0 in
-  SCHEDULER mode, like a reset (`cpu_espresso/boot.rst`, `exceptions.rst`; the ISS stops instead: follow-up).
-- Interrupt (`n_int`, level-sensitive, active low; `cpu_espresso/exceptions.rst`; not modelled in the ISS):
+  SCHEDULER mode, like a reset (`system.md`, "Reset and boot"; the ISS stops instead: follow-up).
+- Interrupt (`n_int`, level-sensitive, active low; `system.md`, "Exceptions and interrupts"; not modelled in the ISS):
   in TASK mode, taken between instructions as an exception `exc_hwi` (`csr_eaddr` = the address of the next
   instruction to execute, which is where `$tpc` points); in SCHEDULER mode only `csr_ecause <- exc_hwi`, execution
   continues.
@@ -101,8 +100,8 @@ shifts (`.6..` … `.8..`) raise it too when the core is built without them (`ha
 
 ## Memory and protection
 
-- Physical addresses (the `espresso` model): bits 31..28 select wait states and are otherwise ignored; ROM at 0
-  (non-DRAM bus), DRAM at 0x0800_0000. The external bus decodes the rest (see External interface).
+- Physical addresses (the ISS's system model): bits 31..28 select wait states and are otherwise ignored; ROM at 0
+  (non-DRAM bus), DRAM at 0x0800_0000. The external bus decodes the rest (`system.md`, "Memory map").
 - SCHEDULER mode: logical = physical, no checks.
 - TASK mode: fetches use `csr_pmem_base`/`csr_pmem_limit`, loads and stores `csr_dmem_base`/`csr_dmem_limit`. With
   `a` = logical address & 0x0fff_ffff: an access violation (`exc_inst_av` / `exc_mem_av`, `csr_eaddr` = the logical
@@ -119,21 +118,22 @@ TASK mode only reaches the 0x8000 page.
 | 0x0001 | `csr_eaddr` | R | undefined | yes |
 | 0x0080 … 0x0083 | `csr_pmem_base`, `csr_pmem_limit`, `csr_dmem_base`, `csr_dmem_limit` | R/W, bits 27..10 | 0 | yes |
 | 0x0200 | `bus_if_cfg_reg` | R/W | 0x80 | yes (external bus; not in the ISS) |
-| 0x0300 … 0x0310 | DMA | | | not now: extension port |
-| 0x0400 … 0x0402 | timer | | | not now: extension port |
+| 0x0300 … 0x0310 | DMA | | | yes (`system.md`, "DMA"; not in the ISS) |
+| 0x0400 … 0x0402 | timer | | | yes (`system.md`, "Timer"; not in the ISS) |
+| 0x0500 | `spltbus_cfg` | R/W | 0 | yes (`system.md`, "Split-bus support"; not in the ISS) |
 | 0x8000 | `csr_mach_arch` | R | 0 | yes (0, as the ISS) |
 | 0x8001 | `csr_capability` | R | | `MUL_SUPPORT` bit 1, `SHIFT_SUPPORT` bit 2 from the build options; `FP_SUPPORT` bit 0 clear |
-| 0x8100 … 0x8110 | event counters | | | not now: extension port |
+| 0x8100 … 0x8110 | event counters | | | not implemented (reads 0) |
 
 Reads of unimplemented CSRs return 0 and writes are ignored (the ISS aborts: follow-up).
 
 ## External interface
 
-The same ports as Espresso's `BrewV1Top` (`clk`, `rst`, `dram`: `ExternalBusIf`, `drq[3:0]`, `n_int`) and the same
-build parameters (`nram_base`, `has_multiply`, `has_shift`). The bus protocol is the one in
-`cpu_espresso/external_bus_timing.rst` and `memory.rst`: 8-bit data with both clock edges, DRAM row/column
-multiplexing, two banks, refresh, non-DRAM cycles with internal (address bits 31..28) and external (`n_wait`) wait
-states. DMA outputs (`n_dack`, `tc`) are driven inactive while there is no DMA controller; `drq` is ignored.
+`BrewV1Top`'s ports: `clk`, `rst`, `dram` (`ExternalBusIf`), `drq[3:0]`, `n_int`; build parameters include
+`nram_base`, `has_multiply`, `has_shift`. The bus protocol is the one in `system.md`, "Memory interface": 8-bit data
+on both halves of the core cycle, DRAM row/column multiplexing, two banks, refresh, non-DRAM cycles with internal
+(address bits 31..28) and external (`n_wait`) wait states. DMA outputs (`n_dack`, `tc`) are driven inactive while
+there is no DMA controller; `drq` is ignored.
 
 ## Extension points (for the timer, DMA and event counters later)
 
