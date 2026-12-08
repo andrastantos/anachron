@@ -63,7 +63,7 @@ Espresso is being retired; Ristretto (:code:`rtl/ristretto`) replaces it as the 
 Open problems in Espresso
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Espresso has 17 known unfixed problems: 7 confirmed in its RTL, 5 in its documentation or test system, and 5 that are likely (Ristretto's bus interface copied Espresso's structure and had them) but were never checked on Espresso itself. Ristretto fixes or avoids all of them except three: the clear-on-read inconsistency in the documents (#9), the missing non-DRAM hold time (#12) and the untested :code:`sw_new` ROM (#11). Problems already fixed (memory-indirect jumps, anachron :code:`6b5d63b`; the fetch burst hold, :code:`cfd2ad2`; :code:`has_multiply` passed as :code:`has_shift`, :code:`9f323ae`; the SDC port names, :code:`7d0321d`; :code:`n_we` during bus-master grants, :code:`db00689`) are left out.
+Espresso has 17 known unfixed problems: 7 confirmed in its RTL, 5 in its documentation or test system, and 5 that are likely (Ristretto's bus interface copied Espresso's structure and had them) but were never checked on Espresso itself. Ristretto fixes or avoids all of them except the untested :code:`sw_new` ROM (#11) and the XOR wait-state coding idea of #12, which it doesn't take up either. Problems already fixed (memory-indirect jumps, anachron :code:`6b5d63b`; the fetch burst hold, :code:`cfd2ad2`; :code:`has_multiply` passed as :code:`has_shift`, :code:`9f323ae`; the SDC port names, :code:`7d0321d`; :code:`n_we` during bus-master grants, :code:`db00689`) are left out.
 
 Confirmed in the RTL
 ^^^^^^^^^^^^^^^^^^^^
@@ -83,7 +83,7 @@ Confirmed in the RTL
    * - 2
      - **DMA write cycles assert CAS at the start of the cycle**, before the peripheral drives the data, so the DRAM latches whatever is on the bus.
      - :code:`bus_if.py` "BUG BUG BUG" at :code:`nr_cas_logic`; the TODO in :doc:`external_bus_timing`
-     - CAS falls only in :code:`dma_last`, after the wait states; write cycles are one cycle longer
+     - CAS falls only in :code:`dma_last`, after the wait states; a write cycle takes as many cycles as a read (its CAS is a cycle shorter)
    * - 3
      - **The DMA interrupt is not connected.** :code:`cpu_dma.py` produces :code:`interrupt`; :code:`BrewV1Top` ORs only :code:`n_int` and the timer into the core.
      - :code:`brew_v1.py` line 175
@@ -119,15 +119,15 @@ Documentation and test system
    * - 8
      - :doc:`dma` lists the DMA registers at the old memory map (0x400_0c00); :doc:`address_translation` gives the protection registers at 0x400_0000 + offsets (CSRs 0x80-0x83 in the RTL). :doc:`dma` still says "Espresso contains a 4-channel DMA controller" while describing Ristretto-only split-bus behaviour.
      - :doc:`dma`, :doc:`address_translation`
-     - Documented in :code:`doc/design.md`; the system documents need a core-neutral home (see below)
+     - Ristretto's own :code:`doc/system.md` (DMA registers at CSRs 0x0300-0x0310, protection at CSRs 0x80-0x83); these pages are unchanged
    * - 9
      - :doc:`csr_summary` marks :code:`csr_eaddr` as clear-on-read and :code:`csr_ecause` as read-only; the RTL and the ISS clear :code:`csr_ecause` on read. :doc:`exceptions` says both clear.
      - :doc:`csr_summary`, :doc:`exceptions`
-     - Follows the RTL and the ISS; the documents are still inconsistent
+     - Follows the RTL and the ISS (:code:`csr_ecause` clears on read, :code:`csr_eaddr` doesn't), and :code:`doc/system.md` says so; these pages are unchanged
    * - 10
      - :doc:`external_bus_timing` has no row-address setup (t_ASR), column setup (t_ASC) or write-data setup (t_DS) figures; the waveforms show them changing on the strobe edge.
      - :doc:`external_bus_timing`
-     - Quarter-cycle margins, checked by :code:`ristretto_io.sdc`
+     - Quarter-cycle margins, checked by :code:`ristretto_io.sdc`; :code:`doc/system.md` "Bus cycle timing" has diagrams from a simulation with t_ASR, t_ASC, t_DS and the other DRAM parameters
    * - 11
      - The :code:`sw_new` ROM ends after ~160 µs with exit code :code:`x` on the RTL test bench. Not investigated.
      - CLAUDE.md, run-time environments
@@ -135,7 +135,7 @@ Documentation and test system
    * - 12
      - Items of the list at the top of this page never done: wait-state coding as XOR instead of minus one, and holding address and data half a cycle after a non-DRAM cycle ends (devices with hold-time requirements).
      - This page; :code:`bus_if.py` line 120
-     - Same wait-state coding; the non-DRAM hold isn't added either
+     - Same wait-state coding. After a non-DRAM cycle's strobes rise Ristretto holds the write data at least 1¼ cycles, the address 1¾ and :code:`n_we` until the next cycle (:code:`nr_last` plus an idle cycle; not checked on Espresso)
 
 Likely, not checked on Espresso
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -265,7 +265,7 @@ Bus interface
      - The beat completes, then precharge, then idle
    * - DMA cycles
      - CAS at cycle start for writes too
-     - Write CAS after the wait states (one cycle longer)
+     - Write CAS only in the last cycle, after the wait states (same cycle count as a read)
    * - Bus-master grant
      - :code:`n_dack` low while the request is up
      - Same; granted only from idle after RAS/CAS/:code:`n_nren` were inactive for a full cycle; :code:`n_we` inactive
@@ -337,7 +337,7 @@ Implementation
 What retiring Espresso touches
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Ristretto still depends on Espresso's directory for its test system and on these documents for its system specification, so those must move before :code:`rtl/espresso` can go. Bica (Espresso with an instruction cache) is built on Espresso's RTL and retires with it unless ported.
+Ristretto still depends on Espresso's directory for its test system, which must move before :code:`rtl/espresso` can go; its system specification is its own :code:`doc/system.md` since 2026-12-08. Bica (Espresso with an instruction cache) is built on Espresso's RTL and retires with it unless ported.
 
 .. list-table::
    :header-rows: 1
@@ -350,8 +350,8 @@ Ristretto still depends on Espresso's directory for its test system and on these
      - Ristretto's :code:`tb/gen_system.py` imports :code:`gen_anacron_fpga` from :code:`rtl/espresso` and patches the generated system; :code:`elf2mef.py` follows its DRAM layout
      - A shared :code:`rtl/system/` (or :code:`rtl/anachron/`) used by Ristretto
    * - These documents (:code:`docs/cpu_espresso/`)
-     - The system contract Ristretto is written against: :doc:`csr_summary`, :doc:`external_bus_timing`, :doc:`memory`, :doc:`exceptions`, :doc:`boot`, :doc:`dma` (now with split-bus), :doc:`pinout`, :doc:`address_translation`, :doc:`event_counters`
-     - Split: the system documents into a core-neutral book (fixing #8-#10); Espresso-only pages (:doc:`uarch`, :doc:`instruction_timing`, :doc:`synthesis_results`, this page, :code:`debug_sessions/`) archived; Ristretto's :code:`doc/design.md` beside them
+     - None for Ristretto any more: :code:`rtl/ristretto/doc/system.md` holds the system interface (copied from :doc:`csr_summary`, :doc:`external_bus_timing`, :doc:`memory`, :doc:`exceptions`, :doc:`boot`, :doc:`dma`, :doc:`pinout`, :doc:`address_translation` and :doc:`uarch`, corrected for Ristretto), with bus timing diagrams generated from a simulation
+     - Decide the book's future: become the renamed core's book (:code:`system.md` and :code:`design.md` as its pages, Espresso-only pages such as :doc:`uarch`, :doc:`instruction_timing`, :doc:`synthesis_results`, this page and :code:`debug_sessions/` archived), or keep Ristretto's documents as markdown and archive the book
    * - Bica (:code:`rtl/espresso/icache.py`, :code:`BrewV1Top(icache_lines=…)`, the :code:`bica` branches in binutils-gdb, brew-gcc and brew)
      - A configuration of Espresso's pipeline
      - Retire with Espresso, or redo the cache study on Ristretto's fetch unit
