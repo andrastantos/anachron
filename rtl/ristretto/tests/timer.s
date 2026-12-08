@@ -1,8 +1,8 @@
 # Timer test (tb/selftest.py: self-checking, not compared with the ISS, which doesn't know the timer's CSRs).
 # Exits with 0 if every check passes, else with the number of the failed check.
 #
-# CSRs: 0x400 timer_val_limit (write: limit, restarts the count; read: count), 0x401 timer_int_status (bit 0,
-# W1C), 0x402 timer_ctrl (bit 0: interrupt enabled). The counter counts 0 ... limit, always; reaching the limit while
+# CSRs: 0x400 timer_val_limit (write: limit, restarts the count at 0, also with an unchanged value; read: count),
+# 0x401 timer_int_status (bit 0, W1C), 0x402 timer_ctrl (bit 0: interrupt enabled). The counter counts 0 ... limit, always; reaching the limit while
 # enabled sets the pending bit, which is an interrupt request.
 	.section .reset,"ax"
 	.global _start
@@ -33,6 +33,20 @@ main:
 	$r4 <- csr[0x400]
 	if $r2 >= $r4 $pc <- fail     # unsigned: it counted on
 	if $r1 < $r4 $pc <- fail      # and stays at or below the limit
+
+	# ---- 11: rewriting the limit restarts the count at 0 even with the same value: let the count run past 200, then
+	# write the limit again and read a small count
+	$r14 <- 11
+	$r6 <- 200
+1:	$r6 <- tiny $r6 - 1
+	if $r6 != 0 $pc <- 1b
+	$r2 <- csr[0x400]
+	$r3 <- 200
+	if $r2 < $r3 $pc <- fail      # unsigned: the count ran past 200
+	csr[0x400] <- $r1             # the same limit again
+	$r2 <- csr[0x400]
+	$r3 <- 50
+	if $r3 < $r2 $pc <- fail      # unsigned: restarted, count <= 50
 
 	# ---- 3: with a small limit the count wraps: it never reads above the limit
 	$r14 <- 3

@@ -3,9 +3,9 @@ Ristretto's timer (cpu_espresso/csr_summary.rst; Espresso's apb_timer.py consult
 silent, and followed where the two disagree: see doc/design.md, "Timer").
 
 A 32-bit counter that counts up every clock cycle from 0 to the limit and starts again at 0, so it reaches the limit
-every limit + 1 cycles; writing the limit also restarts it at 0. While enabled, reaching the limit sets the interrupt
-pending bit (write 1 to clear), which requests a CPU interrupt. The counter runs whether or not the timer is enabled
-(Espresso's behaviour: the enable bit only gates the interrupt).
+every limit + 1 cycles; every write of the limit also restarts it at 0. While enabled, reaching the limit sets the
+interrupt pending bit (write 1 to clear), which requests a CPU interrupt. The counter runs whether or not the timer is
+enabled: the enable bit only gates the interrupt (Espresso's behaviour, and the intended one: csr_summary.rst).
 
 CSRs (SCHEDULER mode only), all reset to 0:
   0x0400  timer_val_limit   R/W   write: the limit (restarts the count); read: the current count

@@ -410,15 +410,17 @@ The timer (`rtl/timer.py`, parameter `timer`, default on). Its only documentatio
 does what Espresso does:
 
 - A 32-bit counter counts up every cycle from 0 to the limit and starts again at 0 (it reaches the limit every
-  limit + 1 cycles); writing the limit restarts it at 0 (code).
+  limit + 1 cycles); every write of the limit restarts it at 0, also one with an unchanged value (code;
+  `csr_summary.rst` says so since 2026-12-08; `tests/timer.s` check 11).
 - While enabled, reaching the limit sets the interrupt pending bit (write 1 to clear), which is ORed into the
   core's interrupt request (code: Espresso's top level ORs it with `n_int`).
 - CSRs (SCHEDULER mode only), all reset to 0: `0x0400` `timer_val_limit` (write: limit; read: current count),
-  `0x0401` `timer_int_status` (bit 0 pending, W1C), `0x0402` `timer_ctrl` (bit 0 enabled).
+  `0x0401` `timer_int_status` (bit 0 pending, W1C), `0x0402` `timer_ctrl` (bit 0: the interrupt enabled).
 
 Discrepancies between the documentation and Espresso (Ristretto follows Espresso):
-- `timer_ctrl` bit 0 is documented as "when set, timer is enabled"; in Espresso the counter runs regardless and the
-  bit only gates the interrupt (the tick that sets the pending bit).
+- `timer_ctrl` bit 0 was documented as "when set, timer is enabled"; in Espresso the counter runs regardless and the
+  bit only gates the interrupt (the tick that sets the pending bit). Resolved 2026-12-08: Espresso's behaviour is the
+  intended one, and `csr_summary.rst` now says "the timer interrupt is enabled (the counter runs regardless)".
 - The register names: documented `timer_val_limit` / `timer_int_status`, in Espresso's code `timer_cnt_limit` /
   `timer_int_stat` (Ristretto uses the documented names; no behaviour depends on them).
 - Not a disagreement, but undocumented: Espresso decodes only CSR address bits 15..8 and 1..0, so its timer answers
