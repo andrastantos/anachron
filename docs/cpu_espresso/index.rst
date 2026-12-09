@@ -11,26 +11,25 @@ Espresso Processor
    :caption: Contents:
 
    introduction
-   uarch
-   instruction_timing
-   exceptions
-   address_translation
-   boot
-   dma
-   event_counters
-   memory
-   clock
    pinout
+   clock
+   boot
+   memory
    external_bus_timing
+   address_translation
+   exceptions
    csr_summary
-   unimplemented_features
+   bus_interface
+   dma
+   timer
+   uarch
+   impl_clocking
+   impl_bus
+   tried
    dram_history
    eprom_history
    roadmap
    software
-   synthesis_results
-   todo
-   debug_sessions/index
    ideas
 
 Todos
@@ -45,12 +44,3 @@ Indices and tables
 * :ref:`genindex`
 * :ref:`modindex`
 * :ref:`search`
-
-
-Change requests
-===============
-
-1. Need to add in support for nWAIT handshake with Disco (including for refresh and DMA cycles)
-2. Need to add ability to 'queue' refreshes in case they're held up by arbitration.
-3. I think I want push/pull instructions for fast context switches
-

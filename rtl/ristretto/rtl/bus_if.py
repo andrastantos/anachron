@@ -1,7 +1,7 @@
 """
 Ristretto's bus interface: the external DRAM / non-DRAM bus, shared by the data port and the fetch port.
 
-Pin behaviour is the Anachron bus (doc/system.md, "Memory interface", "Bus interface"; exact timing in doc/design.md):
+Pin behaviour is the Anachron bus (docs/cpu_espresso/memory.md, bus_interface.md; exact timing in docs/cpu_espresso/impl_bus.md):
 
 * DRAM (any address whose bits 27..26 differ from nram_base): page-mode bursts. Row address on the falling edge of
   n_ras_a or n_ras_b (the bank comes from an address bit chosen by bus_if_cfg_reg.dram_bank_size, swapped by
@@ -140,7 +140,7 @@ class BusIf(GenericModule):
         brst <<= self.rst & (state != BusState.first) & (state != BusState.middle) & ~dma_cycle
         drst <<= self.rst & idle
 
-        # ---- split-bus operation of channel 0's pins (split_bus.py; doc/system.md, "Split-bus support").
+        # ---- split-bus operation of channel 0's pins (split_bus.py; docs/cpu_espresso/dma.md, "Split-bus support").
         # An external master on the same clock requests one RAS bank with drq_0 (split.request: synchronized or not,
         # polarity applied, 0 while disabled). From the edge that sees the request, no new cycle starts that would
         # use the bank's RAS pin (single-bank operation: either pin), fall in the I/O window, refresh, or release the

@@ -145,7 +145,7 @@ dma_devices = """
 split_devices = r"""
 `ifdef RISTRETTO_SPLIT_TEST
     // ---- split-bus bench (tb/split_test.py, tests/split.s). Bank A is the VRAM, shared with an external master
-    // ("Disco") on channel 0's pins (doc/system.md, "Split-bus support"); the program runs from bank B.
+    // ("Disco") on channel 0's pins (docs/cpu_espresso/dma.md, "Split-bus support"); the program runs from bank B.
     // isolation switches: the CPU's CAS, WE, address and data reach the VRAM side while n_dack_0 is high
     wire sw_closed = ext_bus_n_dack[0];
     wire v_ras = ext_bus_n_ras_a;                        // the shared RAS line (pull-up; see the RAS drivers above)
@@ -304,7 +304,7 @@ split_devices = r"""
         t_rise = $time;
     end
     // the grant (n_dack_0 falling) comes at least a core cycle (80 ns) after RAS and the register select went
-    // inactive (doc/system.md: what an external master inferring the grant relies on)
+    // inactive (docs/cpu_espresso/dma.md: what an external master inferring the grant relies on)
     always @(posedge n_reg_sel) t_sel_rise = $time;
     always @(negedge ext_bus_n_dack[0]) if (!rst && (!v_ras || !n_reg_sel || $time - t_rise < 80 || $time - t_sel_rise < 80)) begin
         v_dack <= v_dack + 1;

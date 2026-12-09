@@ -1,5 +1,5 @@
 #!/bin/sh
-# extract.sh [CPU_SV]: regenerate the bus timing diagrams (system.md, "Bus cycle timing") from a simulation.
+# extract.sh [CPU_SV]: regenerate the bus timing diagrams (docs/cpu_espresso/external_bus_timing.md) from a simulation.
 # Builds the test system with RISTRETTO_DMA_TEST and RISTRETTO_PINLOG (pin log, tb/gen_system.py) around CPU_SV
 # (default build/ristretto.sv), runs cycles.s (DRAM and non-DRAM cycles) and tests/dma.s (DMA cycles, bus-master
 # grant), and writes the WaveDrom sources (gen.py) and their SVGs (render.sh) into this directory.

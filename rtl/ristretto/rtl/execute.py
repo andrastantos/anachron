@@ -1,6 +1,6 @@
 """
 Ristretto's execute stage: decode, register read, execution and write-back in one cycle, straight out of the fetch
-queue's window (see doc/design.md). Semantics follow the ISS (opcodes/brew-decode.c, brew_sim_insn; doc/spec.md).
+queue's window (see docs/cpu_espresso/uarch.md). Semantics follow the ISS (opcodes/brew-decode.c, brew_sim_insn; doc/spec.md).
 
 States: EXEC (an instruction completes in the cycle it is decoded, unless it needs one of the others),
 MEM (loads, stores, memll/memsc, memory-indirect jumps: address registered in EXEC, protection check and bus beats

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen.py CYCLES_PINS DMA_PINS OUTDIR: the WaveDrom sources of the bus timing diagrams (system.md, "Bus cycle timing")
+"""gen.py CYCLES_PINS DMA_PINS OUTDIR: the WaveDrom sources of the bus timing diagrams (docs/cpu_espresso/external_bus_timing.md)
 from two pin logs of the test system (tb/gen_system.py, RISTRETTO_PINLOG): one of cycles.s, one of tests/dma.s.
 extract.sh runs the whole flow.
 

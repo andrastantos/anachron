@@ -1,0 +1,2 @@
+/* Wider content column: the bus timing diagrams and register tables need the room. */
+.wy-nav-content { max-width: 1600px; }

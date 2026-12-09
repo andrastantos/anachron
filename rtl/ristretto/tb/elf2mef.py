@@ -4,7 +4,7 @@ dram.1.mef (DRAM at 0x0800_0000; even and odd bytes) from the ELF's loadable seg
 bench. Address bits 31..28 (wait states) are ignored, as on the bus. Unused bytes are 00.
 
 The system's DRAM model (fpga_system.py, Dram; see gen_system.py) indexes its array with the row and column it
-latched, {row[8:0], col[8:0]}; with the bus's address multiplexing (doc/system.md, "Address multiplexing") that is word-address bits
+latched, {row[8:0], col[8:0]}; with the bus's address multiplexing (docs/cpu_espresso/memory.md, "Address multiplexing") that is word-address bits
 {17, 15..8, 16, 7..0}, not the linear word address, so the images are laid out that way. With the reset value of
 bus_if_cfg_reg (bank size 0) word-address bit 16 selects the bank: the first 128 KB are bank A (n_ras_a), the next
 128 KB bank B. The system's DRAM is connected to one of them (bank A, or bank B in the split-bus bench); the same

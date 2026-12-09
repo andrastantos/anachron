@@ -1,18 +1,17 @@
 # Ristretto
 
 An implementation of the Brew ISA for the Anachron system, written from scratch to be small: the Anachron system
-interface (`doc/system.md`: the DRAM / non-DRAM bus, DMA with split-bus operation, refresh, timer, `n_int`;
+interface (`docs/cpu_espresso`: the DRAM / non-DRAM bus, DMA with split-bus operation, refresh, timer, `n_int`;
 `BrewV1Top` with parameters `nram_base`, `has_multiply`, `has_shift` and more) in about 29 mm² of cells on the 1.5 µm
-library (`../../../pdk_15`), for an 8 MHz core clock (the `clk` pin carries 16 MHz: `doc/design.md`, "Clocking").
+library (`../../../pdk_15`), for an 8 MHz core clock (the `clk` pin carries 16 MHz: `docs/cpu_espresso/impl_clocking.md`).
 Two pipeline stages: a fetch unit that bursts instruction words into an 8-word queue, and an execute stage that
 decodes, reads registers, computes and writes back in one cycle straight out of the queue. No event counters.
 
 | Path | Contents |
 |---|---|
 | `doc/spec.md` | what Ristretto implements, with the ISS as the primary source |
-| `doc/system.md` | the system interface: pins, clock, memory interface, memory map, exceptions, CSRs, DMA, refresh, timer |
-| `doc/timing/` | the bus timing diagrams of `system.md` (WaveDrom sources and SVGs) and their tools: `extract.sh` regenerates them from a simulation (`cycles.s`, `gen.py`, `render.sh`; the pin log is `-DRISTRETTO_PINLOG` in `tb/gen_system.py`) |
-| `doc/design.md` | the microarchitecture |
+| `../../docs/cpu_espresso/` | the documentation book (Sphinx): the system interface (pins, clock, memory interface and bus cycles, memory map, exceptions, CSRs, DMA, refresh, timer) and the microarchitecture |
+| `doc/timing/` | the bus timing diagrams of the book's `external_bus_timing.md` (WaveDrom sources and SVGs) and their tools: `extract.sh` regenerates them from a simulation (`cycles.s`, `gen.py`, `render.sh`; the pin log is `-DRISTRETTO_PINLOG` in `tb/gen_system.py`) |
 | `doc/iss_followups.md` | places where the ISS (or the toolchain) should say more |
 | `rtl/` | Silicon sources: `ristretto.py` (top, `python3 ristretto.py OUT.sv` generates SystemVerilog for the 1.5 µm library, `python3 ristretto.py OUT.sv 8 4 0 0 0 0 4 1 1 0 4 0` for FPGAs: no latches, clock gates or library cells, clock enables instead of gated clocks), `execute.py` (the execute stage's control and write-back) with its units `decode.py`, `alu.py` (operands, logic, `Adder`, `Shifter`), `branch.py`, `pc_unit.py`, `mem_unit.py` (also the multiplier's registers; `mul_bits`, 11th CLI argument after the output file, default 4), `csr_unit.py`, `regfile.py`; `fetch.py`, `bus_if.py`, `dma.py` (DMA controller, `dma_channels`: 7th CLI argument, 0 for none), `refresh.py` (refresh generator, `refresh`: 8th), `timer.py` (timer, `timer`: 9th), `split_bus.py` (split-bus operation of channel 0's pins: `spltbus_cfg`, CSR 0x0500, and the request input; `split_bus`: 13th, default on), `cells.py` (explicit library cells), `rt_types.py` |
 | `tb/` | test bench: `gen_system.py` (the Anachron FPGA system: ROM, DRAM model, UART, GPIO), `build_sim.sh` (Verilator), `elf2mef.py` (memory images), `run.py` (runs programs against the ISS, `--lockstep` compares every instruction), `reset_test.py` (resets injected in every bus state: the RAS/CAS/WE protocol), `dma_test.py` (DMA controller and refresh: `tests/dma.s` against test-bench DMA devices, `-DRISTRETTO_DMA_TEST`), `selftest.py` (self-checking programs the ISS can't run: `tests/timer.s`) |
@@ -37,4 +36,4 @@ indexed by the latched row and column, so `elf2mef.py` lays out the images accor
 
 ## Status
 
-See `doc/design.md` for the design and the results there and in CLAUDE.md.
+See `docs/cpu_espresso` (from `uarch.md` on) for the design and the results there and in CLAUDE.md.

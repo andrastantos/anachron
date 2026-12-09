@@ -1,5 +1,5 @@
 """
-Ristretto's DMA controller: up to 4 channels (doc/system.md, "DMA"; the implementation in doc/design.md, "DMA").
+Ristretto's DMA controller: up to 4 channels (docs/cpu_espresso/dma.md; the implementation in docs/cpu_espresso/impl_bus.md, "DMA").
 
 Each channel transfers bytes between a peripheral (selected by its n_dack pin; it provides or takes the data on the
 bus) and memory (the controller generates the DRAM cycle and the address; it never touches the data): I/O to memory
