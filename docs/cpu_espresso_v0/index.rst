@@ -8,7 +8,7 @@ Espresso Processor (v0, archived)
 
 .. note::
 
-   This is the archived documentation of the original Espresso core (the RTL in :code:`rtl/espresso`), copied on
+   This is the archived documentation of the original Espresso core (the RTL in :code:`rtl/espresso_v0`), copied on
    2026-12-08 when Espresso was retired. Its successor, Ristretto, is documented in :code:`docs/cpu_espresso`. These
    pages are kept as they were and are not maintained.
 

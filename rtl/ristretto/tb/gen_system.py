@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """gen_system.py OUTDIR: generate the Anachron FPGA system around the CPU (FpgaSystem: ROM, DRAM model, APB; the
-UART and GPIOs) from the Anachron system sources (for now in ../../espresso), plus a copy of fpga_top.sv and a
+UART and GPIOs) from the Anachron system sources (../system), plus a copy of fpga_top.sv and a
 simulation top (sim_top.sv without the waveform dump), into OUTDIR. The CPU (module BrewV1Top) comes from elsewhere:
 Ristretto's ristretto.sv. Memory images are read at simulation time from rom.mef, dram.0.mef and dram.1.mef
 in the current directory (one hex byte per line; dram.0 holds the even bytes, dram.1 the odd ones).
@@ -8,7 +8,7 @@ Sizes: the board's 8 KB ROM (the ISS's system model has 64 KB), 512 KB DRAM (256
 import sys, os, shutil, re
 from pathlib import Path
 here = Path(__file__).resolve().parent
-sysdir = here.parent.parent / "espresso"   # the Anachron system sources (for now beside Ristretto)
+sysdir = here.parent / "system"   # the Anachron system sources (copied from Espresso's, system/README.md)
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(sysdir))
@@ -59,7 +59,7 @@ sysv = sysv.replace(a, a + "`ifdef RISTRETTO_SPLIT_TEST\n\twire dram_n_ras = bre
 (out / "fpga_system.sv").write_text(sysv)
 print(g.generate_uart("apb_uart.sv"))
 print(g.generate_gpio("apb_gpio.sv"))
-fa = sysdir / "anacron_fpga"
+fa = sysdir
 # fpga_top.sv, with DMA test devices under RISTRETTO_DMA_TEST (tb/dma_test.py, tests/dma.s): the system ties drq to 0
 # and has no DMA peripherals. One device per channel, each logging into dma_log.txt:
 #   0: I/O to memory, single mode: a 2-cycle request pulse every 40 cycles (active high, asynchronous); drives

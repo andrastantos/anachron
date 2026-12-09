@@ -1,7 +1,7 @@
 Instruction timing
 ==================
 
-This chapter lists how many clock cycles instructions take on Espresso. The numbers come from the RTL (:code:`rtl/espresso/*.py`): they were read from the code and then measured by running short instruction sequences on the full core (:code:`BrewV1Top`) in the test rig of :code:`rtl/espresso/test/rig.py`, assembled with the Brew toolchain, with code and data in DRAM.
+This chapter lists how many clock cycles instructions take on Espresso. The numbers come from the RTL (:code:`rtl/espresso_v0/*.py`): they were read from the code and then measured by running short instruction sequences on the full core (:code:`BrewV1Top`) in the test rig of :code:`rtl/espresso_v0/test/rig.py`, assembled with the Brew toolchain, with code and data in DRAM.
 
 The numbers assume:
 

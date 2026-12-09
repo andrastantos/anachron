@@ -6,7 +6,7 @@ What is left before Ristretto can replace Espresso as the Anachron system's CPU 
 Retiring Espresso
 -----------------
 
-Ristretto still depends on Espresso's directory for its test system, which must move before :code:`rtl/espresso` can go. Bica (Espresso with an instruction cache) is built on Espresso's RTL and retires with it unless ported.
+Espresso's RTL, with Bica (Espresso with an instruction cache, built on Espresso's pipeline), is archived in :code:`rtl/espresso_v0` (2026-12-09). Ristretto no longer uses it: its test system's sources are copied into :code:`rtl/ristretto/system`.
 
 .. list-table::
    :header-rows: 1
@@ -15,19 +15,16 @@ Ristretto still depends on Espresso's directory for its test system, which must 
    * - Item
      - Dependency on Espresso
      - Suggested move
-   * - Anachron test system: :code:`rtl/espresso/fpga_system.py`, :code:`gen_anacron_fpga.py`, :code:`apb_uart.py`, :code:`apb_gpio.py`, :code:`fpga_top.sv`, :code:`sim_top.sv`, :code:`dram_emu.py`
-     - Ristretto's :code:`tb/gen_system.py` imports :code:`gen_anacron_fpga` from :code:`rtl/espresso` and patches the generated system; :code:`elf2mef.py` follows its DRAM layout
-     - A shared :code:`rtl/system/` (or :code:`rtl/anachron/`) used by Ristretto
    * - The name
      - Ristretto is to become Espresso: these pages, :code:`rtl/ristretto`, its module and file names and the code comments say "Ristretto"
      - One pass when the old core is gone; the book's title and appendices already say "Espresso"
-   * - Bica (:code:`rtl/espresso/icache.py`, :code:`BrewV1Top(icache_lines=…)`, the :code:`bica` branches in binutils-gdb, brew-gcc and brew)
-     - A configuration of Espresso's pipeline
-     - Retire with Espresso, or redo the cache study on Ristretto's fetch unit
+   * - Bica (:code:`rtl/espresso_v0/icache.py`, :code:`BrewV1Top(icache_lines=…)`, the :code:`bica` branches in binutils-gdb, brew-gcc and brew)
+     - A configuration of Espresso's pipeline; archived with it
+     - Redo the cache study on Ristretto's fetch unit if wanted
    * - Simulator :code:`--model espresso` (memory map, devices, CSRs)
      - Describes the Anachron system, not the core
      - Keep; perhaps rename (:code:`anachron`). Its gaps are in :doc:`iss_followups`
-   * - Simulator :code:`--timing=espresso` (:code:`espresso-timing.c`, :code:`espresso-decode.def` generated from :code:`rtl/espresso/decode.py`) and :code:`--timing=bica`
+   * - Simulator :code:`--timing=espresso` (:code:`espresso-timing.c`, :code:`espresso-decode.def` generated from :code:`rtl/espresso_v0/decode.py`) and :code:`--timing=bica`
      - Cycle-exact port of Espresso's control logic
      - Freeze or remove; a :code:`--timing=ristretto` model would be much simpler (two stages; the costs are in :doc:`instruction_timing`)
    * - GCC :code:`-mtune=espresso`, :code:`-mtune=bica`, the :code:`espresso.md` pipeline description (used for every :code:`-mtune`), :code:`__BREW_TUNE_ESPRESSO__`
@@ -35,7 +32,7 @@ Ristretto still depends on Espresso's directory for its test system, which must 
      - Re-tune for Ristretto (:doc:`instruction_timing`: 1-cycle results, 4-6 cycle taken branches, 9-cycle multiply); keep :code:`espresso` as an accepted name or drop it
    * - Espresso test rig (:code:`rig.py`, :code:`test_cpu_bct.py`, the Python :code:`assembler.py`) and the timing harness
      - Espresso-only
-     - Archive with Espresso
+     - Archived with it in :code:`rtl/espresso_v0`
    * - :code:`pdk_15` reference results (Espresso and Bica figures)
      - Ristretto's area target is stated against them
      - Keep as historical reference
