@@ -8,7 +8,7 @@ Since SDRAMs are much more prevalent these days, it might be interesting to cons
 
 This is especially interesting as some GoWin FPGA variants have co-packaged SDRAM in them.
 
-First, let's consider a case where the SDRAM runs at 4x the CPU speed. The regular DRAM timing for Espresso is (simplified):
+First, let's consider a case where the SDRAM runs at 4x the CPU speed. The regular DRAM timing for Espresso V0 is (simplified):
 
 1. RAS
 2. read/write 2 bytes

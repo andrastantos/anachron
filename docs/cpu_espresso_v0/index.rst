@@ -1,15 +1,16 @@
-.. Espresso Processor documentation master file, created by
+.. Espresso V0 Processor documentation master file, created by
    sphinx-quickstart on Thu Dec  8 13:25:35 2022.
    You can adapt this file completely to your liking, but it should at least
    contain the root `toctree` directive.
 
-Espresso Processor (v0, archived)
-=================================
+Espresso V0 Processor (archived)
+================================
 
 .. note::
 
-   This is the archived documentation of the original Espresso core (the RTL in :code:`rtl/espresso_v0`), copied on
-   2026-12-08 when Espresso was retired. Its successor, Ristretto, is documented in :code:`docs/cpu_espresso`. These
+   This is the archived documentation of the original Espresso core, called Espresso V0 since 2026-12-09 (the RTL in
+   :code:`rtl/espresso_v0`), copied on 2026-12-08 when it was retired. Its successor, Ristretto (named Espresso since
+   2026-12-09), is documented in :code:`docs/cpu_espresso`; where these pages say Ristretto, they mean that core. These
    pages are kept as they were and are not maintained.
 
 .. toctree::

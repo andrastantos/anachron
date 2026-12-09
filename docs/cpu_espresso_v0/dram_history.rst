@@ -18,7 +18,7 @@ Year      Capacity
 1998      256Mbit
 ======    ========
 
-Since Espresso is an early '80-s CPU, we plan on 64kBit and 256kBit devices. With two banks and 16-bits of memory in each, we can scale up to 1MByte of DRAM. That would probably have been very expensive though. A low-end configuration would probably have had no more than 128kByte of RAM. (For comparison, the first PC models supported 64 or 128kByte of RAM and the first Macintosh models in '84 also came with a meager 128k of memory.)
+Since Espresso V0 is an early '80-s CPU, we plan on 64kBit and 256kBit devices. With two banks and 16-bits of memory in each, we can scale up to 1MByte of DRAM. That would probably have been very expensive though. A low-end configuration would probably have had no more than 128kByte of RAM. (For comparison, the first PC models supported 64 or 128kByte of RAM and the first Macintosh models in '84 also came with a meager 128k of memory.)
 
 DRAM Datasheets
 ~~~~~~~~~~~~~~~
@@ -69,7 +69,7 @@ t_cp         30ns  40ns  50ns  45ns  50ns  60ns
 t_rp         70ns  90ns  90ns  90ns 100ns 100ns
 =========== ===== ===== ===== ===== ===== =====
 
-Very early devices also had a -20 (200ns) speed-grade to them, but that's too slow for Espresso.
+Very early devices also had a -20 (200ns) speed-grade to them, but that's too slow for Espresso V0.
 
 Fast-page-mode devices, such as the one used in late-issue Amiga A500 boards have significantly improved timing:
 
@@ -95,4 +95,4 @@ t_cp         10ns   10ns    9ns    9ns
 t_rp         35ns   40ns   30ns   40ns
 =========== ====== ====== ====== ======
 
-EDO, when introduced in '95 was even faster. For Espresso, we are focusing on page-mode devices and their timing characteristics. Newer devices will work with those timings as well, but you can't take advantage of their new, improved timing.
+EDO, when introduced in '95 was even faster. For Espresso V0, we are focusing on page-mode devices and their timing characteristics. Newer devices will work with those timings as well, but you can't take advantage of their new, improved timing.

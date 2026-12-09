@@ -1,7 +1,7 @@
 Event Counters
 ==============
 
-Espresso contains a number of event sources and counters. These events and their counters can be used to profile the performance of code or certain aspects of the hardware.
+Espresso V0 contains a number of event sources and counters. These events and their counters can be used to profile the performance of code or certain aspects of the hardware.
 
 The following events are defined:
 
@@ -24,7 +24,7 @@ Event name                       Event index     Description
 :code:`event_inst_word`          13              Occurs when a word is handed to instruction decode
 ================================ =============== ==========================================
 
-These events are counted by a number of event counters. The number of counters is a synthesis-time configuration parameter for Espresso. In it's default configuration there are 8 event counters.
+These events are counted by a number of event counters. The number of counters is a synthesis-time configuration parameter for Espresso V0. In it's default configuration there are 8 event counters.
 
 For each event counter, there is a pair of registers: one for selecting the event to count and another to read the number of counted events.
 

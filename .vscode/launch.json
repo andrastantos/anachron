@@ -14,7 +14,7 @@
             "justMyCode": false
         },
         {
-            "name": "Python: Espresso BCT",
+            "name": "Python: Espresso V0 BCT",
             "type": "python",
             "request": "launch",
             "program": "${workspaceFolder}/rtl/espresso_v0/test/test_cpu_bct.py",

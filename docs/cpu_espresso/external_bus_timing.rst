@@ -2,9 +2,9 @@ Bus cycle timing
 ================
 
 The diagrams show each kind of bus cycle as the test system's simulation produced it (the strobes, address, write
-data and :code:`n_wait` from its pin log; read data drawn where it is sampled). :code:`rtl/ristretto/doc/timing/extract.sh` regenerates them: it
-builds the test system with its pin log, runs :code:`rtl/ristretto/doc/timing/cycles.s` and :code:`rtl/ristretto/tests/dma.s`, finds each example in the logs
-(:code:`rtl/ristretto/doc/timing/gen.py`) and writes their WaveDrom sources, which this page and :doc:`DMA <dma>` hold inline
+data and :code:`n_wait` from its pin log; read data drawn where it is sampled). :code:`rtl/espresso/doc/timing/extract.sh` regenerates them: it
+builds the test system with its pin log, runs :code:`rtl/espresso/doc/timing/cycles.s` and :code:`rtl/espresso/tests/dma.s`, finds each example in the logs
+(:code:`rtl/espresso/doc/timing/gen.py`) and writes their WaveDrom sources, which this page and :doc:`DMA <dma>` hold inline
 (each in a :code:`wavedrom` directive after a :code:`.. diagram: NAME` comment). :code:`clk` is the pin clock: its rising edges
 alternate between E0, where a core cycle starts, and E1, the middle; its falling edges are the quarter points Q1 and
 Q3. The :code:`cycle` row names the bus interface state of each core cycle. The timing names are those of the DRAM data

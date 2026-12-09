@@ -37,11 +37,11 @@ Value      Name                     Description
 Interrupts
 ----------
 
-Interrupts can occur both in TASK or SCHEDULER mode. When Espresso is in TASK mode, it transfers execution into SCHEDULER mode. When an interrupt occurs in SCHEDULER mode, the execution flow is not modified, but :code:`csr_ecause_reg` is set to :code:`exc_hwi`. This allows SCHEDULER-mode code to poll for interrupts.
+Interrupts can occur both in TASK or SCHEDULER mode. When Espresso V0 is in TASK mode, it transfers execution into SCHEDULER mode. When an interrupt occurs in SCHEDULER mode, the execution flow is not modified, but :code:`csr_ecause_reg` is set to :code:`exc_hwi`. This allows SCHEDULER-mode code to poll for interrupts.
 
-The external interrupt input of Espresso is level-sensitive, active low. This means that each interrupt source must have its own interrupt clear logic, and that interrupt handling SW must clear the pending interrupt at the source.
+The external interrupt input of Espresso V0 is level-sensitive, active low. This means that each interrupt source must have its own interrupt clear logic, and that interrupt handling SW must clear the pending interrupt at the source.
 
-Multiple external interrupt sources can share the interrupt input of Espresso through wired-and logic.
+Multiple external interrupt sources can share the interrupt input of Espresso V0 through wired-and logic.
 
 Exception address
 -----------------

@@ -1,23 +1,23 @@
 Results
 =======
 
-Area, timing and performance of the default build (:code:`python3 rtl/ristretto/rtl/ristretto.py OUT.sv`: 4 DMA channels with split-bus operation, refresh, timer, multiplier with 4 bits per step, latch register file, fetch queue and configuration registers, clock gating, 16 MHz pin clock), measured on 2026-12-09 at anachron :code:`b61e96d` (the RTL as of the row-address setup change of 2026-12-08). Espresso's figures are from the same flows (:code:`pdk_15`, the test system).
+Area, timing and performance of the default build (:code:`python3 rtl/espresso/rtl/espresso.py OUT.sv`: 4 DMA channels with split-bus operation, refresh, timer, multiplier with 4 bits per step, latch register file, fetch queue and configuration registers, clock gating, 16 MHz pin clock), measured on 2026-12-09 at anachron :code:`b61e96d` (the RTL as of the row-address setup change of 2026-12-08). Espresso V0's figures are from the same flows (:code:`pdk_15`, the test system).
 
 The 1.5 µm figures are estimates: the library (:code:`pdk_15/lib`) was characterized from public pieces (vsclib netlists, MOSIS models; see :code:`pdk_15/README.md`), and synthesis has no placement or routing, so wiring is a wire-load model. Use them for comparisons.
 
 Area
 ----
 
-Yosys and OpenSTA on the 1.5 µm library (:code:`rtl/ristretto/scripts/synth15.sh`; :code:`LIB=…_ss.lib` for the slow corner), flat netlist, clock trees included:
+Yosys and OpenSTA on the 1.5 µm library (:code:`rtl/espresso/scripts/synth15.sh`; :code:`LIB=…_ss.lib` for the slow corner), flat netlist, clock trees included:
 
 .. list-table::
    :header-rows: 1
    :widths: 34 22 22 22
 
    * -
-     - Ristretto, typical
-     - Ristretto, slow
-     - Espresso, typical / slow
+     - Espresso, typical
+     - Espresso, slow
+     - Espresso V0, typical / slow
    * - Cell area
      - 29.50 mm²
      - 29.73 mm²
@@ -39,7 +39,7 @@ Yosys and OpenSTA on the 1.5 µm library (:code:`rtl/ristretto/scripts/synth15.s
      - 112 buffers, 0.28 mm²
      - none
 
-Ristretto has 53% of Espresso's cell area and 50% of its transistors, with the same integrated peripherals (DMA, refresh, timer), split-bus support that Espresso lacks, and none of Espresso's event counters. A transistor count is each cell's netlist count times its instances.
+Espresso has 53% of Espresso V0's cell area and 50% of its transistors, with the same integrated peripherals (DMA, refresh, timer), split-bus support that Espresso V0 lacks, and none of Espresso V0's event counters. A transistor count is each cell's netlist count times its instances.
 
 Where the area goes, from a per-module synthesis (:code:`pdk_15/scripts/hier15.sh` and :code:`hier_report.py`). It can't optimize across module boundaries, so its total, 34.90 mm² / 102,580 transistors, is above the flat one; use the shares:
 
@@ -162,7 +162,7 @@ The core runs at 8 MHz (125 ns per cycle, from a 16 MHz pin clock: :doc:`impl_cl
      - checked
      - checked
 
-So 8 MHz holds at the slow corner with 7% margin at the large wire load. Espresso, for comparison, has a minimum period of 52.6 / 56.8 ns (typical, medium / large wire load) and 73.8 / 79.1 ns (slow): it is a deeper pipeline with a shorter cycle.
+So 8 MHz holds at the slow corner with 7% margin at the large wire load. Espresso V0, for comparison, has a minimum period of 52.6 / 56.8 ns (typical, medium / large wire load) and 73.8 / 79.1 ns (slow): it is a deeper pipeline with a shorter cycle.
 
 DRAM timing at the core's pins (slow corner, large wire load, no pad or board delays; :doc:`impl_bus` has the method and the figures with pads):
 
@@ -198,12 +198,12 @@ DRAM timing at the core's pins (slow corner, large wire load, no pad or board de
 Performance
 -----------
 
-The 24 code-generation kernels of :code:`brew/benchmarks/opt` (:code:`rtl/ristretto/tests/build_opt.sh`, GCC 16 at -O2, operating environment, code and data in DRAM, startup in ROM) in the test system, on Ristretto and on Espresso (its RTL in the same system), with refresh on. Instructions are the ISS's count; cycles run from reset to the exit write, so each includes the program's startup (about 5,000 cycles on Ristretto: the empty program). Every kernel passes (output and exit code against the ISS).
+The 24 code-generation kernels of :code:`brew/benchmarks/opt` (:code:`rtl/espresso/tests/build_opt.sh`, GCC 16 at -O2, operating environment, code and data in DRAM, startup in ROM) in the test system, on Espresso and on Espresso V0 (its RTL in the same system), with refresh on. Instructions are the ISS's count; cycles run from reset to the exit write, so each includes the program's startup (about 5,000 cycles on Espresso: the empty program). Every kernel passes (output and exit code against the ISS).
 
-* Ristretto runs them in **0.784× Espresso's cycles** (geometric mean; 21.6% fewer), from 0.68× (:code:`crc32_table`) to 0.97× (:code:`calls`).
-* IPC 0.329 (geometric mean; 0.349 aggregate: 15,056,903 instructions in 43,118,577 cycles), Espresso 0.258 (0.270).
+* Espresso runs them in **0.784× Espresso V0's cycles** (geometric mean; 21.6% fewer), from 0.68× (:code:`crc32_table`) to 0.97× (:code:`calls`).
+* IPC 0.329 (geometric mean; 0.349 aggregate: 15,056,903 instructions in 43,118,577 cycles), Espresso V0 0.258 (0.270).
 
-Ristretto's one-cycle execution and cheaper taken branches outweigh Espresso's faster multiply; the kernels gaining least are the call-heavy :code:`calls` and the multiply-heavy :code:`fir_q15` and :code:`int64`. The cycle model in the simulator (:code:`--timing=espresso`) models Espresso, not Ristretto.
+Espresso's one-cycle execution and cheaper taken branches outweigh Espresso V0's faster multiply; the kernels gaining least are the call-heavy :code:`calls` and the multiply-heavy :code:`fir_q15` and :code:`int64`. The cycle model in the simulator (:code:`--timing=espresso`) models Espresso V0, not Espresso.
 
 .. list-table::
    :header-rows: 1
@@ -211,9 +211,9 @@ Ristretto's one-cycle execution and cheaper taken branches outweigh Espresso's f
 
    * - Kernel
      - Instructions
-     - Ristretto cycles
-     - IPC
      - Espresso cycles
+     - IPC
+     - Espresso V0 cycles
      - IPC
      - Ratio
    * - base64
@@ -385,4 +385,4 @@ Ristretto's one-cycle execution and cheaper taken branches outweigh Espresso's f
      - 0.284
      - 0.76
 
-Ratio is Ristretto's cycles over Espresso's. Reproduce with :code:`rtl/ristretto/scripts/run_tests.sh` (:code:`build/results/opt.txt`).
+Ratio is Espresso's cycles over Espresso V0's. Reproduce with :code:`rtl/espresso/scripts/run_tests.sh` (:code:`build/results/opt.txt`).

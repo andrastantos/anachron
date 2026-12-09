@@ -1,15 +1,15 @@
 Introduction
 ============
 
-For the Anachronistic Computer, we need a properly anachronistic processor. As it turns out, I just have the design! I have been toying around with an instruction set design lately: the `Brew <https://github.com/andrastantos/brew>`_ architecture. Espresso, the main processor of the Anachronistic Computer is a simple, low-end implementation of this architecture.
+For the Anachronistic Computer, we need a properly anachronistic processor. As it turns out, I just have the design! I have been toying around with an instruction set design lately: the `Brew <https://github.com/andrastantos/brew>`_ architecture. Espresso V0, the main processor of the Anachronistic Computer is a simple, low-end implementation of this architecture.
 
-Espresso is a bit more than just a Brew implementation however. It contains a memory controller, a refresh generator and a DMA controller as well.
+Espresso V0 is a bit more than just a Brew implementation however. It contains a memory controller, a refresh generator and a DMA controller as well.
 
-Just like the Anachron project as a whole, the Espresso processor is aimed as an imaginary design from the early '80s. It has to adhere to the technological limitations of the age, and be a 'good citizen' in the ecosystem of the era.
+Just like the Anachron project as a whole, the Espresso V0 processor is aimed as an imaginary design from the early '80s. It has to adhere to the technological limitations of the age, and be a 'good citizen' in the ecosystem of the era.
 
-I imagine Espresso to be manufactured in 1.5um (N)MOS technology and to have a target clock rate of about 8-10MHz. It is intended to be a contemporary of the Intel 80286 and the Motorola 68010 processors, while being smaller (in die area) and faster. Espresso fits in a 40-pin DIP package, running from a single 5V power supply and a simple 50% duty-cycle clock source.
+I imagine Espresso V0 to be manufactured in 1.5um (N)MOS technology and to have a target clock rate of about 8-10MHz. It is intended to be a contemporary of the Intel 80286 and the Motorola 68010 processors, while being smaller (in die area) and faster. Espresso V0 fits in a 40-pin DIP package, running from a single 5V power supply and a simple 50% duty-cycle clock source.
 
-Putting all these features together, Espresso should have been a cheaper, higher-performance option for the time.
+Putting all these features together, Espresso V0 should have been a cheaper, higher-performance option for the time.
 
 The high-level block diagram of the design is the following:
 
@@ -33,9 +33,9 @@ The high-level block diagram of the design is the following:
 ISA differences
 ---------------
 
-There's a lot to say about the `Brew instruction set architecture <https://github.com/andrastantos/brew>`_, but this is not the place. Here, you will only see the differences, additions and implementation details about the Espresso core.
+There's a lot to say about the `Brew instruction set architecture <https://github.com/andrastantos/brew>`_, but this is not the place. Here, you will only see the differences, additions and implementation details about the Espresso V0 core.
 
-Espresso mostly adheres to the Brew ISA, but for various reasons there are a few differences:
+Espresso V0 mostly adheres to the Brew ISA, but for various reasons there are a few differences:
 
  - It has a very simple in-order memory model, so no fence instructions make sense
  - It has no caches either, so cache invalidation is out
@@ -52,13 +52,13 @@ Espresso mostly adheres to the Brew ISA, but for various reasons there are a few
 Memory access patterns
 ----------------------
 
-Since Espressos internal implementation is tightly coupled to - and optimized for - its external memory interface, it's performance is largely predicted by the memory access patterns on this interface.
+Since Espresso V0's internal implementation is tightly coupled to - and optimized for - its external memory interface, it's performance is largely predicted by the memory access patterns on this interface.
 
-Espresso supports 8-beat bursts for instruction fetches, and 2-beat bursts for memory accesses. Each beat transfers 16-bits of data. Each burst is preceded and followed by a clock-cycle of extra activity (to satisfy DRAM timing requirements). This means that a 16-byte instruction fetch burst takes 10 clock cycles, while a 32-bit load or store takes 4 clock cycles on the bus.
+Espresso V0 supports 8-beat bursts for instruction fetches, and 2-beat bursts for memory accesses. Each beat transfers 16-bits of data. Each burst is preceded and followed by a clock-cycle of extra activity (to satisfy DRAM timing requirements). This means that a 16-byte instruction fetch burst takes 10 clock cycles, while a 32-bit load or store takes 4 clock cycles on the bus.
 
 .. admonition:: Why?
 
-    Loads and stores can only use up to 4-beat bursts; Espresso can't deal with more than 32-bits of data at a time. Instruction fetch bursts can be much longer as long as we can put the fetched data in some temporary buffer, but there's a limit: every time the code branches, we have to throw away all the prefetched instruction words and start over from the new location. There is a balance between the amount of data we are willing to throw away and the benefits of a long burst. Profiling shows that the optimum point is 8 word (16-byte) long bursts.
+    Loads and stores can only use up to 4-beat bursts; Espresso V0 can't deal with more than 32-bits of data at a time. Instruction fetch bursts can be much longer as long as we can put the fetched data in some temporary buffer, but there's a limit: every time the code branches, we have to throw away all the prefetched instruction words and start over from the new location. There is a balance between the amount of data we are willing to throw away and the benefits of a long burst. Profiling shows that the optimum point is 8 word (16-byte) long bursts.
 
 
 
@@ -83,24 +83,24 @@ The result is that the processor will get throttled by video: we won't be able t
 Comparison
 ----------
 
-Let's quickly compare Espresso to its imaginary contemporaries:
+Let's quickly compare Espresso V0 to its imaginary contemporaries:
 
-==============   ========   ==========================   =========
-Chip             Year       Cost (small quantities)      MIPS/MHz `* <https://en.wikipedia.org/wiki/Instructions_per_second>`_
-==============   ========   ==========================   =========
-6502             1977       $25 ('77)                      0.43
-Z80              1976       $20 ('77)                      0.145
-Intel 8088       1979       $125 ('79) $14 ('81)           0.075
-MC68000          1979       ~$400 ('79) $125 ('81)         0.175
-Intel 80286      1982       $155 ('85)                     0.107
-MC68010          1982                                      0.193
-**Espresso**     *1982*     *~$85* [#note_cost]_         *~0.23*
-MC68020          1984       $487 ('84)                     0.303
-Intel 80386      1985       $300 ('85)                     0.134
-ARM2             1986                                      0.5
-MC68040          1987                                      0.36
-Intel 80486      1989                                      0.3
-==============   ========   ==========================   =========
+===============   ========   ==========================   =========
+Chip              Year       Cost (small quantities)      MIPS/MHz `* <https://en.wikipedia.org/wiki/Instructions_per_second>`_
+===============   ========   ==========================   =========
+6502              1977       $25 ('77)                      0.43
+Z80               1976       $20 ('77)                      0.145
+Intel 8088        1979       $125 ('79) $14 ('81)           0.075
+MC68000           1979       ~$400 ('79) $125 ('81)         0.175
+Intel 80286       1982       $155 ('85)                     0.107
+MC68010           1982                                      0.193
+**Espresso V0**   *1982*     *~$85* [#note_cost]_         *~0.23*
+MC68020           1984       $487 ('84)                     0.303
+Intel 80386       1985       $300 ('85)                     0.134
+ARM2              1986                                      0.5
+MC68040           1987                                      0.36
+Intel 80486       1989                                      0.3
+===============   ========   ==========================   =========
 
 .. [#note_cost] Cost estimation is based on silicon area ratio and package pin-count ratio of the Intel 80286.
 
@@ -116,7 +116,7 @@ So, the results:
 ================= ============ ======== ============= =========================
 Processor         Clock speed  CoreMark CoreMark/MHz
 ================= ============ ======== ============= =========================
-**Espresso**       *6MHz*       *4.19*    *0.70*
+**Espresso V0**    *6MHz*       *4.19*    *0.70*
 80286               6MHz         2.59      0.43        Turbo off
 80286              12MHz         5.38      0.45        Turbo on
 80386              28MHz         7.53      0.27        16-bit mode, turbo off, 64kB external cache
@@ -138,7 +138,7 @@ I've used `djgpp <https://github.com/andrewwutw/build-djgpp>`_ (version 12.2.0) 
 
 For the operating system, I've used `FreeDOS 1.3 <https://www.freedos.org/>`_, with as minimal amount of drivers loaded as I could. All the machines used a VGA card for display and a CFCard and a 1.44" floppy for storage. Not that any of this should matter...
 
-*Methodology for Espresso:*
+*Methodology for Espresso V0:*
 
 I've used my port of GCC and NewLib to the platform, with -o2. I ran the test on an FPGA platform, with 100 iterations. I captured run-time using performance counters, counting up the number of clock-cycles the execution took. DRAM refresh was active during the simulation, but there were no other disturbance. The code executed in TASK mode, not that it matters. Since the results are reported in clock cycles, they need to be scaled to a chosen clock rate (6MHz in this case). I chose this clock rate to match that of the 80286. It would be easily achievable in real HW, even with very slow (and cheap) DRAM.
 
@@ -150,16 +150,16 @@ The behavior of the 'turbo' switch on these motherboards is strange. On the 8028
 
 The fact that the 80486DX2 is almost twice as performant as the 80486 shows that not much of the external world impacts the benchmark results: the code probably is running almost entirely inside the on-chip cache. That of course makes it even more mysterious how the turbo switch can influence the results in such a dramatic way.
 
-It's also nice to see how Espresso stacks up. From the MIPS/MHz numbers above, I have expected it to be in between a 80386 and a 80486. In fact it is. More or less. Of course, it's heard-warming to see that my little creation holds its own (MHz to MHz) gainst a 80386, even compares reasonable well to a 80486, but I have doubts that this would translate to real-world performance. This is just one benchmark after all, one that is arguably not all that close to what these processors would do in reality.
+It's also nice to see how Espresso V0 stacks up. From the MIPS/MHz numbers above, I have expected it to be in between a 80386 and a 80486. In fact it is. More or less. Of course, it's heard-warming to see that my little creation holds its own (MHz to MHz) gainst a 80386, even compares reasonable well to a 80486, but I have doubts that this would translate to real-world performance. This is just one benchmark after all, one that is arguably not all that close to what these processors would do in reality.
 
-It's also important to note that Espresso would not be able to run at 33MHz or anything close to it: not only would it be limited by the clock rates achievable in 1.5u, it's architecture directly ties it to the memory speed. It would max out at around 12MHz with the highest speed (non-FPM) DRAMs that were available.
+It's also important to note that Espresso V0 would not be able to run at 33MHz or anything close to it: not only would it be limited by the clock rates achievable in 1.5u, it's architecture directly ties it to the memory speed. It would max out at around 12MHz with the highest speed (non-FPM) DRAMs that were available.
 
 Still, the comparison shows the future potential of the Brew architecture: an updated memory interface (with FPM support), some internal instruction cache to decouple the CPU clock for memory speed and it would be quite competitive with more advanced Intel processors.
 
 Synthesis
 ~~~~~~~~~
 
-Another way to compare the core to its contemporaries is through synthesis. I don't have access to the original cores (they weren't written in Verilog anyways), but there have been several efforts in accurate re-implementations of some of the CPUs of the era. One can at least synthesize those to see how Espresso compares to them:
+Another way to compare the core to its contemporaries is through synthesis. I don't have access to the original cores (they weren't written in Verilog anyways), but there have been several efforts in accurate re-implementations of some of the CPUs of the era. One can at least synthesize those to see how Espresso V0 compares to them:
 
 ===================== =======  ========  =======  ========= ============  ==================================================================
 Core name             CLS      BSRAM     DSP      Fmax      Transistors   Notes
@@ -167,7 +167,7 @@ Core name             CLS      BSRAM     DSP      Fmax      Transistors   Notes
 t65                   542      0         0        56MHz     4528          6502 core
 i8088 (MCL86)         1072     8         0        45.8MHz   29000         Used the version from MiSTer PCXT project
 t80                   1243     0         1        32MHz     8500          Z80 core
-**Espresso**          *2745*   *0*       *2*      *27MHz*                 Disabled re-synchronizer to attain timing report
+**Espresso V0**       *2745*   *0*       *2*      *27MHz*                 Disabled re-synchronizer to attain timing report
 fx68k                 3274     23        0        43MHz     68000         BSRAMs are used for the various micro-code sequencers
 ===================== =======  ========  =======  ========= ============  ==================================================================
 
@@ -179,6 +179,6 @@ Transistor counts come from `wikipedia <https://en.wikipedia.org/wiki/Transistor
 
 *Observations*
 
-These results seem to confirm that Espresso would have stacked up well with the 16-bit processors of its era: certainly more complex and larger than the 8-bitters of the age, but competitive with the new crop: the MC68000 from Motorola and the i80286 from Intel (this later core I don't have, but it's about 4x more complex than the 8088 based on transistor counts).
+These results seem to confirm that Espresso V0 would have stacked up well with the 16-bit processors of its era: certainly more complex and larger than the 8-bitters of the age, but competitive with the new crop: the MC68000 from Motorola and the i80286 from Intel (this later core I don't have, but it's about 4x more complex than the 8088 based on transistor counts).
 
 The timing closure results are not favorable, something I'm hoping to improve upon.

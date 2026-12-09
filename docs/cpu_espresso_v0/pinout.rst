@@ -1,11 +1,11 @@
 Pinout
 ======
 
-Espresso is packaged in a 40-pin DIP package. All signals follow the 3.3V CMOS (TTL compatible) standard and are 5V tolerant.
+Espresso V0 is packaged in a 40-pin DIP package. All signals follow the 3.3V CMOS (TTL compatible) standard and are 5V tolerant.
 
-Espresso uses a single 5V power supply.
+Espresso V0 uses a single 5V power supply.
 
-Espresso is implemented using the UNiC virtual chip technology
+Espresso V0 is implemented using the UNiC virtual chip technology
 
 ========== =========== =============== ===========
 Pin Number Pin Name    Pin Direction   Description

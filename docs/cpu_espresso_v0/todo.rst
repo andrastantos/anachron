@@ -1,8 +1,8 @@
 Appendix F: Todo
 ================
 
-Espresso
---------
+Espresso V0
+-----------
 
 These are not implemented at the moment:
 - Wait-state coding should be XOR-ed by 4'b1111, instead of x-1
@@ -11,9 +11,9 @@ These are not implemented at the moment:
 - we should hold the last address and data for an extra half clock-cycle (at least) after the termination of the cycle.
 - Exception signalling should become enumeration instead of one-hot encoded.
 
-.. todo:: MEMSC returns a value! I don't think GAS is properly doing this, but I'm sure Espresso doesn't.
+.. todo:: MEMSC returns a value! I don't think GAS is properly doing this, but I'm sure Espresso V0 doesn't.
 
-.. todo:: implement proper MEMLL MEMSC behavior: Espresso should implement MEMLL and MEMSC instructions in the same way as the ISA simulator does: a single lock-address and a valid bit stored on MEMLL and checked on MEMSC. Any change in operating mode (SCHEDULER->TASK or TASK->SCHEDULER) clears the valid bit. RESET should also clear the valid bit.
+.. todo:: implement proper MEMLL MEMSC behavior: Espresso V0 should implement MEMLL and MEMSC instructions in the same way as the ISA simulator does: a single lock-address and a valid bit stored on MEMLL and checked on MEMSC. Any change in operating mode (SCHEDULER->TASK or TASK->SCHEDULER) clears the valid bit. RESET should also clear the valid bit.
 
 
 Toolchain
@@ -48,22 +48,22 @@ Toolchain
 
 .. todo:: we need a predefined macro for -msoft-float
 
-Espresso
---------
+Espresso V0
+-----------
 
 Seriously think through page size: right now base and limit registers are 1k aligned. That works well for memory-constrained systems, but will be hell to emulate with an MMU. 4k alignment is actually something that can be programmed into an MMU.
 
 Update :code:`roadmap.rst` with whatever the conclusion is.
 
-Retiring Espresso
------------------
+Retiring Espresso V0
+--------------------
 
-Espresso is being retired; Ristretto (:code:`rtl/ristretto`) replaces it as the Anachron system's CPU. This section lists the Espresso problems that are still open, the differences a user of the core, its documentation or its test benches will meet when moving to Ristretto, and what in the repository depends on Espresso. (Written 2026-12-08 from both cores' RTL, the shared system model, these documents and Ristretto's :code:`doc/design.md`, :code:`doc/spec.md` and :code:`doc/iss_followups.md`.)
+Espresso V0 is being retired; Ristretto (:code:`rtl/espresso`) replaces it as the Anachron system's CPU. This section lists the Espresso V0 problems that are still open, the differences a user of the core, its documentation or its test benches will meet when moving to Ristretto, and what in the repository depends on Espresso V0. (Written 2026-12-08 from both cores' RTL, the shared system model, these documents and Ristretto's :code:`doc/design.md`, :code:`doc/spec.md` and :code:`doc/iss_followups.md`.)
 
-Open problems in Espresso
-~~~~~~~~~~~~~~~~~~~~~~~~~
+Open problems in Espresso V0
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Espresso has 17 known unfixed problems: 7 confirmed in its RTL, 5 in its documentation or test system, and 5 that are likely (Ristretto's bus interface copied Espresso's structure and had them) but were never checked on Espresso itself. Ristretto fixes or avoids all of them except the untested :code:`sw_new` ROM (#11) and the XOR wait-state coding idea of #12, which it doesn't take up either. Problems already fixed (memory-indirect jumps, anachron :code:`6b5d63b`; the fetch burst hold, :code:`cfd2ad2`; :code:`has_multiply` passed as :code:`has_shift`, :code:`9f323ae`; the SDC port names, :code:`7d0321d`; :code:`n_we` during bus-master grants, :code:`db00689`) are left out.
+Espresso V0 has 17 known unfixed problems: 7 confirmed in its RTL, 5 in its documentation or test system, and 5 that are likely (Ristretto's bus interface copied Espresso V0's structure and had them) but were never checked on Espresso V0 itself. Ristretto fixes or avoids all of them except the untested :code:`sw_new` ROM (#11) and the XOR wait-state coding idea of #12, which it doesn't take up either. Problems already fixed (memory-indirect jumps, anachron :code:`6b5d63b`; the fetch burst hold, :code:`cfd2ad2`; :code:`has_multiply` passed as :code:`has_shift`, :code:`9f323ae`; the SDC port names, :code:`7d0321d`; :code:`n_we` during bus-master grants, :code:`db00689`) are left out.
 
 Confirmed in the RTL
 ^^^^^^^^^^^^^^^^^^^^
@@ -117,7 +117,7 @@ Documentation and test system
      - Where
      - Ristretto
    * - 8
-     - :doc:`dma` lists the DMA registers at the old memory map (0x400_0c00); :doc:`address_translation` gives the protection registers at 0x400_0000 + offsets (CSRs 0x80-0x83 in the RTL). :doc:`dma` still says "Espresso contains a 4-channel DMA controller" while describing Ristretto-only split-bus behaviour.
+     - :doc:`dma` lists the DMA registers at the old memory map (0x400_0c00); :doc:`address_translation` gives the protection registers at 0x400_0000 + offsets (CSRs 0x80-0x83 in the RTL). :doc:`dma` still says "Espresso V0 contains a 4-channel DMA controller" while describing Ristretto-only split-bus behaviour.
      - :doc:`dma`, :doc:`address_translation`
      - Ristretto's own :code:`doc/system.md` (DMA registers at CSRs 0x0300-0x0310, protection at CSRs 0x80-0x83); these pages are unchanged
    * - 9
@@ -135,10 +135,10 @@ Documentation and test system
    * - 12
      - Items of the list at the top of this page never done: wait-state coding as XOR instead of minus one, and holding address and data half a cycle after a non-DRAM cycle ends (devices with hold-time requirements).
      - This page; :code:`bus_if.py` line 120
-     - Same wait-state coding. After a non-DRAM cycle's strobes rise Ristretto holds the write data at least 1¼ cycles, the address 1¾ and :code:`n_we` until the next cycle (:code:`nr_last` plus an idle cycle; not checked on Espresso)
+     - Same wait-state coding. After a non-DRAM cycle's strobes rise Ristretto holds the write data at least 1¼ cycles, the address 1¾ and :code:`n_we` until the next cycle (:code:`nr_last` plus an idle cycle; not checked on Espresso V0)
 
-Likely, not checked on Espresso
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Likely, not checked on Espresso V0
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. list-table::
    :header-rows: 1
@@ -165,14 +165,14 @@ Likely, not checked on Espresso
      - :code:`bus_if.py` lines 331, 481; Ristretto's DMA test caught spurious acknowledges from random power-on state
      - Reset at once; :code:`tc` only on a block's last transfer
    * - 17
-     - **The DRAM margins at 8 MHz are untimed**: no I/O constraints or pad analysis exist for Espresso.
+     - **The DRAM margins at 8 MHz are untimed**: no I/O constraints or pad analysis exist for Espresso V0.
      - Never set up
      - :code:`io_timing.sh`, :code:`dram_margins.sh`: -80 parts fit the worst configuration
 
-Differences between Espresso and Ristretto
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Differences between Espresso V0 and Ristretto
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Ristretto runs the same software at half Espresso's area and in 21.6% fewer cycles (opt kernels, -O2, geometric mean, measured 2026-12-03), but it is not a drop-in replacement. Three differences break a system or software built for Espresso: the clock pin runs at twice the core frequency, there are four new RAS pins, and the event counters are gone. Everything else is either invisible to software or a bug fix.
+Ristretto runs the same software at half Espresso V0's area and in 21.6% fewer cycles (opt kernels, -O2, geometric mean, measured 2026-12-03), but it is not a drop-in replacement. Three differences break a system or software built for Espresso V0: the clock pin runs at twice the core frequency, there are four new RAS pins, and the event counters are gone. Everything else is either invisible to software or a bug fix.
 
 Breaking changes
 ^^^^^^^^^^^^^^^^
@@ -182,7 +182,7 @@ Breaking changes
    :widths: 12 28 30 30
 
    * - Area
-     - Espresso
+     - Espresso V0
      - Ristretto
      - Who must change
    * - Clock pin
@@ -214,7 +214,7 @@ Pipeline and performance
    :widths: 16 42 42
 
    * -
-     - Espresso
+     - Espresso V0
      - Ristretto
    * - Structure
      - Fetch (instruction buffer, 11-entry queue, assembler), decode, register file with reservation scoreboard, two execute stages, memory
@@ -229,7 +229,7 @@ Pipeline and performance
      - ~9 cycles (refill)
      - Queue flush; fetch restarts at the target in the next cycle
    * - Multiply
-     - Pipelined multiplier (11% of Espresso's area), blocks the next instruction one cycle
+     - Pipelined multiplier (11% of Espresso V0's area), blocks the next instruction one cycle
      - Iterative, 4 bits per step: 9 cycles
    * - Shifter
      - Barrel shifters in execute
@@ -252,7 +252,7 @@ Bus interface
    :widths: 16 42 42
 
    * -
-     - Espresso
+     - Espresso V0
      - Ristretto
    * - Strobe edges
      - RAS/CAS on the core clock's edges; column address and write data change with CAS
@@ -281,7 +281,7 @@ Peripherals and CSRs
    :widths: 16 42 42
 
    * -
-     - Espresso
+     - Espresso V0
      - Ristretto
    * - DMA
      - 4 channels, CSRs 0x0300-0x0310; interrupt unconnected; config read back reordered
@@ -310,7 +310,7 @@ Implementation
    :widths: 16 42 42
 
    * - pdk_15, typical corner
-     - Espresso
+     - Espresso V0
      - Ristretto
    * - Cell area
      - 56.14 mm²
@@ -334,45 +334,45 @@ Implementation
      - :code:`test_cpu_bct.py` rig (17 tests), the RTL timing harness, 37 + 68 timing programs
      - Lockstep against the ISS (48 random programs, :code:`system.s`), all opt kernels, DMA, timer, reset and split-bus benches, in both configurations
 
-What retiring Espresso touches
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+What retiring Espresso V0 touches
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Ristretto still depends on Espresso's directory for its test system, which must move before :code:`rtl/espresso` can go; its system specification is its own :code:`doc/system.md` since 2026-12-08. Bica (Espresso with an instruction cache) is built on Espresso's RTL and retires with it unless ported.
+Ristretto still depends on Espresso V0's directory for its test system, which must move before :code:`rtl/espresso_v0` can go; its system specification is its own :code:`doc/system.md` since 2026-12-08. Bica (Espresso V0 with an instruction cache) is built on Espresso V0's RTL and retires with it unless ported.
 
 .. list-table::
    :header-rows: 1
    :widths: 25 40 35
 
    * - Item
-     - Dependency on Espresso
+     - Dependency on Espresso V0
      - Suggested move
-   * - Anachron test system: :code:`rtl/espresso/fpga_system.py`, :code:`gen_anacron_fpga.py`, :code:`apb_uart.py`, :code:`apb_gpio.py`, :code:`fpga_top.sv`, :code:`sim_top.sv`, :code:`dram_emu.py`
-     - Ristretto's :code:`tb/gen_system.py` imports :code:`gen_anacron_fpga` from :code:`rtl/espresso` and patches the generated system; :code:`elf2mef.py` follows its DRAM layout
+   * - Anachron test system: :code:`rtl/espresso_v0/fpga_system.py`, :code:`gen_anacron_fpga.py`, :code:`apb_uart.py`, :code:`apb_gpio.py`, :code:`fpga_top.sv`, :code:`sim_top.sv`, :code:`dram_emu.py`
+     - Ristretto's :code:`tb/gen_system.py` imports :code:`gen_anacron_fpga` from :code:`rtl/espresso_v0` and patches the generated system; :code:`elf2mef.py` follows its DRAM layout
      - A shared :code:`rtl/system/` (or :code:`rtl/anachron/`) used by Ristretto
    * - These documents (:code:`docs/cpu_espresso/`)
-     - None for Ristretto any more: :code:`rtl/ristretto/doc/system.md` holds the system interface (copied from :doc:`csr_summary`, :doc:`external_bus_timing`, :doc:`memory`, :doc:`exceptions`, :doc:`boot`, :doc:`dma`, :doc:`pinout`, :doc:`address_translation` and :doc:`uarch`, corrected for Ristretto), with bus timing diagrams generated from a simulation
-     - Decide the book's future: become the renamed core's book (:code:`system.md` and :code:`design.md` as its pages, Espresso-only pages such as :doc:`uarch`, :doc:`instruction_timing`, :doc:`synthesis_results`, this page and :code:`debug_sessions/` archived), or keep Ristretto's documents as markdown and archive the book
-   * - Bica (:code:`rtl/espresso/icache.py`, :code:`BrewV1Top(icache_lines=…)`, the :code:`bica` branches in binutils-gdb, brew-gcc and brew)
-     - A configuration of Espresso's pipeline
-     - Retire with Espresso, or redo the cache study on Ristretto's fetch unit
+     - None for Ristretto any more: :code:`rtl/espresso/doc/system.md` holds the system interface (copied from :doc:`csr_summary`, :doc:`external_bus_timing`, :doc:`memory`, :doc:`exceptions`, :doc:`boot`, :doc:`dma`, :doc:`pinout`, :doc:`address_translation` and :doc:`uarch`, corrected for Ristretto), with bus timing diagrams generated from a simulation
+     - Decide the book's future: become the renamed core's book (:code:`system.md` and :code:`design.md` as its pages, Espresso V0-only pages such as :doc:`uarch`, :doc:`instruction_timing`, :doc:`synthesis_results`, this page and :code:`debug_sessions/` archived), or keep Ristretto's documents as markdown and archive the book
+   * - Bica (:code:`rtl/espresso_v0/icache.py`, :code:`BrewV1Top(icache_lines=…)`, the :code:`bica` branches in binutils-gdb, brew-gcc and brew)
+     - A configuration of Espresso V0's pipeline
+     - Retire with Espresso V0, or redo the cache study on Ristretto's fetch unit
    * - Simulator :code:`--model espresso` (memory map, devices, CSRs)
      - Describes the Anachron system, not the core
      - Keep; perhaps rename (:code:`anachron`)
-   * - Simulator :code:`--timing=espresso` (:code:`espresso-timing.c`, :code:`espresso-decode.def` generated from :code:`rtl/espresso/decode.py`) and :code:`--timing=bica`
-     - Cycle-exact port of Espresso's control logic
+   * - Simulator :code:`--timing=espresso` (:code:`espresso-timing.c`, :code:`espresso-decode.def` generated from :code:`rtl/espresso_v0/decode.py`) and :code:`--timing=bica`
+     - Cycle-exact port of Espresso V0's control logic
      - Freeze or remove; a :code:`--timing=ristretto` model would be much simpler (two stages)
    * - GCC :code:`-mtune=espresso`, :code:`-mtune=bica`, the :code:`espresso.md` pipeline description (used for every :code:`-mtune`), :code:`__BREW_TUNE_ESPRESSO__`
-     - Costs and scheduling tuned to Espresso's 3-cycle latency and fetch behaviour
+     - Costs and scheduling tuned to Espresso V0's 3-cycle latency and fetch behaviour
      - Re-tune for Ristretto (1-cycle results, 9-cycle multiply, cheaper taken branches); keep :code:`espresso` as an accepted name or drop it
-   * - Espresso test rig (:code:`rig.py`, :code:`test_cpu_bct.py`, the Python :code:`assembler.py`) and the timing harness
-     - Espresso-only
-     - Archive with Espresso
-   * - :code:`pdk_15` reference results (Espresso and Bica figures)
+   * - Espresso V0 test rig (:code:`rig.py`, :code:`test_cpu_bct.py`, the Python :code:`assembler.py`) and the timing harness
+     - Espresso V0-only
+     - Archive with Espresso V0
+   * - :code:`pdk_15` reference results (Espresso V0 and Bica figures)
      - Ristretto's area target is stated against them
      - Keep as historical reference
    * - Board schematics (:code:`boards/a1_micro_atx/cpu.kicad_sch`, :code:`boards/lib/anachron.kicad_sym`)
-     - Draw Espresso's pinout and clock
+     - Draw Espresso V0's pinout and clock
      - Update for the 2× clock and the RAS enable/input pins
    * - Shared files at the top of :code:`rtl/` (:code:`brew_types.py`, :code:`brew_utils.py`, :code:`reg_file.py`, :code:`cache.py`, :code:`fe_decode.py`, :code:`inst_fifo.py`)
-     - Not checked whether only Espresso uses them
+     - Not checked whether only Espresso V0 uses them
      - Check before deleting

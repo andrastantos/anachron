@@ -3,7 +3,7 @@
 DMA engine
 ==========
 
-Espresso contains a 4-channel DMA controller. These channels have independent request-grand signals and provide a 'terminal-count' output.
+Espresso V0 contains a 4-channel DMA controller. These channels have independent request-grand signals and provide a 'terminal-count' output.
 
 The DMA controller supports I/O to memory, memory to I/O and I/O to I/O transfers. Specifically, memory-to-memory DMAs are not supported.
 
@@ -30,12 +30,12 @@ The DMA controller supports single- and burst requests: in single request mode, 
 
 The DMA controller generates and interrupt (if enabled) and asserts the :code:`dma_tc` (terminal-count) output on the last transfer for a DMA channel. After the transfer is complete, the DMA channel becomes inactive and software needs to re-active the channel if further transfers are needed.
 
-The DMA controller supports programmable polarity on the `drq` lines and allows for lower latency by disabling the CDC crossing on them as well. It is important to note that if no CDC circuitry is used, setup and hold times on the `drq` lines must be observed relative to the clock of Espresso: in this case the DMA requestor must be a synchronous peripheral.
+The DMA controller supports programmable polarity on the `drq` lines and allows for lower latency by disabling the CDC crossing on them as well. It is important to note that if no CDC circuitry is used, setup and hold times on the `drq` lines must be observed relative to the clock of Espresso V0: in this case the DMA requestor must be a synchronous peripheral.
 
 Bus-master support
 ------------------
 
-The DMA channels support bus-master requests, if programmed accordingly. In those cases the `drq` signal associated with the channel serves as a 'bus-request' signal. In response to the request Espresso releases the bus and notifies the bus master through the appropriate `n_dack` output. The external master is expected to keep the `drq` line asserted for the during of the bus activity. When the external master is ready to relinquish the bus, it de-asserts `drq`, which returns control of the bus to Espresso. The DMA controller acknowledges the fact by de-asserting `n_dack`.
+The DMA channels support bus-master requests, if programmed accordingly. In those cases the `drq` signal associated with the channel serves as a 'bus-request' signal. In response to the request Espresso V0 releases the bus and notifies the bus master through the appropriate `n_dack` output. The external master is expected to keep the `drq` line asserted for the during of the bus activity. When the external master is ready to relinquish the bus, it de-asserts `drq`, which returns control of the bus to Espresso V0. The DMA controller acknowledges the fact by de-asserting `n_dack`.
 
 Channel priority
 ----------------
@@ -269,4 +269,4 @@ The two :code:`n_ras_X` pins are bidirectional: :code:`n_ras_a_in` and :code:`n_
 
 Ristretto turns off a :code:`n_ras_X` driver only after it has driven the pin high (inactive) for at least one Ristretto clock cycle, and it turns the driver back on with the pin already driven high, so the pull-up never has to produce a RAS edge. Ristretto then drives :code:`n_ras_X` low no earlier than one Ristretto clock cycle after it saw the pin (through :code:`n_ras_X_in`) go high.
 
-Compared with Espresso's interface, Ristretto adds the outputs :code:`n_ras_a_en`, :code:`n_ras_b_en` and the inputs :code:`n_ras_a_in`, :code:`n_ras_b_in`. In a system without split-bus operation the enables are equal to :code:`bus_en` and the inputs can be left unused (tied high).
+Compared with Espresso V0's interface, Ristretto adds the outputs :code:`n_ras_a_en`, :code:`n_ras_b_en` and the inputs :code:`n_ras_a_in`, :code:`n_ras_b_in`. In a system without split-bus operation the enables are equal to :code:`bus_en` and the inputs can be left unused (tied high).

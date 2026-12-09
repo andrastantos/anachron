@@ -4,8 +4,8 @@ Microarchitecture
 Goal: the Brew ISA as specified in :doc:`spec`, with the Anachron system interface of these pages, in about 27 mm² of
 cells on the 1.5 µm library (:code:`pdk_15/lib/vsclib_abn15.lib`), at 8 MHz (125 ns).
 
-On this page and the implementation pages after it, source paths such as :code:`rtl/bus_if.py`, :code:`scripts/ristretto.sdc` or
-:code:`tb/run.py` are relative to :code:`rtl/ristretto` in the anachron repository.
+On this page and the implementation pages after it, source paths such as :code:`rtl/bus_if.py`, :code:`scripts/espresso.sdc` or
+:code:`tb/run.py` are relative to :code:`rtl/espresso` in the anachron repository.
 
 What the area is made of
 ------------------------
@@ -13,7 +13,7 @@ What the area is made of
 On the 1.5 µm library a flip-flop (:code:`dfnt1v0x2`, no reset, no enable) is 18 tracks = 6,636 µm²; a 2-input mux is about
 4-5 tracks, a full adder about 9. Logic is cheap, storage is not: a deeply pipelined core
 spends most of its area on flip-flops (pipeline registers, queue entries). At 125 ns per cycle there is time for
-decode, register read, a 32-bit add and write-back in one cycle, so Ristretto spends logic depth instead of
+decode, register read, a 32-bit add and write-back in one cycle, so Espresso spends logic depth instead of
 registers.
 
 Pipeline: two stages
@@ -91,7 +91,7 @@ itself, which changes only after the next E0, a quarter cycle after the latch cl
 closed at the edge where that register changed, and a falling-edge copy of it, 32 flip-flops, was needed for hold).
 A read of the register being written in that cycle
 takes the registered data (bypass), so the execute stage sees the same file as with flip-flops. For timing, paths
-from the latches are two-cycle paths (:code:`scripts/ristretto.sdc`): a latch's new value is first used one cycle after it
+from the latches are two-cycle paths (:code:`scripts/espresso.sdc`): a latch's new value is first used one cycle after it
 opens. On the 1.5 µm library the file is 5.90 mm² against 9.43 with flip-flops.
 
 Memory unit (part of X)
@@ -195,7 +195,7 @@ clock-gated registers, latch load registers; all default on), :code:`dma_channel
 independent of the build target), :code:`csr_latches` (configuration registers in latches, default on, 10th; only with
 :code:`load_latches`, so FPGA builds keep flip-flops), :code:`mul_bits` (multiplier bits per step: 1, 2, 4, 8, 16, 32; default 4;
 11th; the same in every build), :code:`gated_clocks` (see :ref:`Clocking <impl_clocking-clocking>`, default on, 12th). FPGA builds turn the 1.5 µm
-structures and the gated clocks off (:code:`ristretto.py OUT.sv 8 4 0 0 0 0 4 1 1 0 4 0`): plain flip-flops on the pin
+structures and the gated clocks off (:code:`espresso.py OUT.sv 8 4 0 0 0 0 4 1 1 0 4 0`): plain flip-flops on the pin
 clock with clock enables, no library cells (the clock wrappers only as their behaviour). :code:`scripts/run_tests.sh`
 tests both configurations and checks that they run every program in the same number of cycles. (:code:`cas_delay`, the 7th
 argument until 2026-12-03, is gone with the 8 MHz clock.)

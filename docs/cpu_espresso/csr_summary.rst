@@ -1,7 +1,7 @@
 CSRs
 ====
 
-The CSRs are Ristretto's internal registers and peripherals, accessed with the CSR instructions; there are 65536 CSR
+The CSRs are Espresso's internal registers and peripherals, accessed with the CSR instructions; there are 65536 CSR
 addresses, most unused. Addresses from 0x8000 are reachable from both modes; those below only from SCHEDULER mode (in
 TASK mode an access to :code:`x` goes to :code:`x | 0x8000`). Reads of unused addresses return 0 and writes to them are ignored.
 

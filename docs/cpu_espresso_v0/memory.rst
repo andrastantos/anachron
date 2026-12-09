@@ -15,12 +15,12 @@ External Memory Interface
 
     Surely, there must be a better way!
 
-Espresso uses a memory interface that allows direct connection to DRAM. A few extra signals are added to support connection to non-DRAM type devices, namely EPROMs and I/O devices. All external peripherals are accessed through this memory interface.
+Espresso V0 uses a memory interface that allows direct connection to DRAM. A few extra signals are added to support connection to non-DRAM type devices, namely EPROMs and I/O devices. All external peripherals are accessed through this memory interface.
 
 Memory Interface pins
 ---------------------
 
-Espresso uses the following pins to interface to external memory:
+Espresso V0 uses the following pins to interface to external memory:
 
 =========== =============== ===========
 Pin Name    Pin Direction   Description
@@ -41,7 +41,7 @@ Address multiplexing
 
 The external memory interface uses the same bus conventions as DRAM uses: multiplexed address pins and dedicated data pins. It also uses :code:`n_ras` and :code:`n_cas` signals to qualify parts of the access cycle.
 
-This approach not only give us glue-logic-free access to DRAM, reducing system cost, but also allows maximum bandwidth between the CPU and its memory. Since Espresso is internally aware of the context of a memory access, it can take advantage - and generate - page-mode accesses, further improving performance.
+This approach not only give us glue-logic-free access to DRAM, reducing system cost, but also allows maximum bandwidth between the CPU and its memory. Since Espresso V0 is internally aware of the context of a memory access, it can take advantage - and generate - page-mode accesses, further improving performance.
 
 On top of these benefits, the DRAM interface is very efficient in pin-count: it cuts the number of address pins in half for the cost of one extra control signal.
 
@@ -49,7 +49,7 @@ The down-side of this approach is that non-DRAM devices are more complicated and
 
 Another down-side is that multiplexing addresses to the same pins is a little complex if one wants to support decent address decoding for peripherals *and* support various DRAM memory sizes at the same time.
 
-Espresso uses two different address-muxing schemes, depending on the target device. These schemes are selected based on the top bit of the physical address.
+Espresso V0 uses two different address-muxing schemes, depending on the target device. These schemes are selected based on the top bit of the physical address.
 
 =========== =========== ========= =========== =========
 Pin Name     DRAM accesses         non-DRAM accesses
@@ -72,24 +72,24 @@ a[10]        addr[22]    addr[21]  addr[22]   addr[11]
 Data multiplexing (DDR)
 -----------------------
 
-DRAM signal timing requires roughly 50% duty-cycle on the :code:`n_cas` signal: it has to be asserted for a certain minimum amount of time, then de-asserted for about the same amount of time. Espresso exploits this feature to support two sets of DRAM on the same data-bus. These sets share address and data lines, but are fed with inverted `n_cas` signals. One set is active in one half of the cycle, the other set in the other.
+DRAM signal timing requires roughly 50% duty-cycle on the :code:`n_cas` signal: it has to be asserted for a certain minimum amount of time, then de-asserted for about the same amount of time. Espresso V0 exploits this feature to support two sets of DRAM on the same data-bus. These sets share address and data lines, but are fed with inverted `n_cas` signals. One set is active in one half of the cycle, the other set in the other.
 
-Espresso utilizes this DDR technique to cut the data bus width in half: even though the data bus is capable of transferring 16-bits of data every clock cycle, it only uses 8 external data-pins.
+Espresso V0 utilizes this DDR technique to cut the data bus width in half: even though the data bus is capable of transferring 16-bits of data every clock cycle, it only uses 8 external data-pins.
 
 .. admonition:: Why?
 
     Why only an 8-bit external bus? In short, to fit in the 40-pin package. This setup also makes it easier to connect to 8-bit peripherals, which was the vast majority of devices on the market at the early '80s.
 
-    What are the down-sides? The major impact comes in interfacing to non-DRAM devices. Firstly, an extra address-latch is required (and a 10-bit one at that if full address decoding is desired, which is extra annoying). The second problem is of course speed. This is not all that problematic for I/O devices of the day, simply because they were slow, 8-bit affairs anyway. ROM memory is a different animal though. They were normally about twice as slow as DRAM devices (for instance you would see 120ns access time DRAM with 250ns EPROMs in the same machine). However, not only each access is about 3-times as slow for EPROM as for DRAM on Espresso, it also uses 8-bit transfers. So, the price we really pay is very slow access to EPROM.
+    What are the down-sides? The major impact comes in interfacing to non-DRAM devices. Firstly, an extra address-latch is required (and a 10-bit one at that if full address decoding is desired, which is extra annoying). The second problem is of course speed. This is not all that problematic for I/O devices of the day, simply because they were slow, 8-bit affairs anyway. ROM memory is a different animal though. They were normally about twice as slow as DRAM devices (for instance you would see 120ns access time DRAM with 250ns EPROMs in the same machine). However, not only each access is about 3-times as slow for EPROM as for DRAM on Espresso V0, it also uses 8-bit transfers. So, the price we really pay is very slow access to EPROM.
 
-    Machines of the age would normally depend heavily on storing and executing code from EPROM, mostly because of constrains both in RAM size and storage devices. For Espresso, at least for speed-sensitive code, one would have to think hard about moving the code from EPROM to DRAM and executing from there.
+    Machines of the age would normally depend heavily on storing and executing code from EPROM, mostly because of constrains both in RAM size and storage devices. For Espresso V0, at least for speed-sensitive code, one would have to think hard about moving the code from EPROM to DRAM and executing from there.
 
 Interface to DRAM
 -----------------
 
-The total addressable DRAM that Espresso supports is 16MByte. The minimum (using 4164/4464 chips) is 128kByte.
+The total addressable DRAM that Espresso V0 supports is 16MByte. The minimum (using 4164/4464 chips) is 128kByte.
 
-Espresso provides two memory banks. Each bank can contain anywhere from 128kByte to 8MByte of memory. Different sized memories in the two banks are supported. There are two :code:`n_ras_a/b` signals for bank-selection.
+Espresso V0 provides two memory banks. Each bank can contain anywhere from 128kByte to 8MByte of memory. Different sized memories in the two banks are supported. There are two :code:`n_ras_a/b` signals for bank-selection.
 
 Memory Bank Size Detection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -101,14 +101,14 @@ Memory Bank Address Decode
 
 To create a contiguous DRAM memory space, the two DRAM banks need to be decoded to adjacent address ranges. As the size of the memory banks depend on the DRAM chips used (and not necessarily the same for the two banks), the bus interface needs to be programmed with the bank size. A single bank-size configuration option is provided, which needs to be set according to the larger of the two memory banks.
 
-For gap-free DRAM mapping the larger of the two banks needs to appear in the lower physical addresses. Espresso provides a control register bit to swap which :code:`n_ras_a/b` signal corresponds to the lower or the higher bank address space.
+For gap-free DRAM mapping the larger of the two banks needs to appear in the lower physical addresses. Espresso V0 provides a control register bit to swap which :code:`n_ras_a/b` signal corresponds to the lower or the higher bank address space.
 
 The banks are decoded starting at physical address 0x8000_0000.
 
 Interface to ROM and I/O devices
 --------------------------------
 
-Espresso only supports memory-mapped I/O devices; both I/O and ROM devices are treated the same way. A special access qualifier, called :code:`n_nren` is used to differentiate these non-DRAM accesses from DRAM accesses (which are using :code:`n_ras_a/b` signals).
+Espresso V0 only supports memory-mapped I/O devices; both I/O and ROM devices are treated the same way. A special access qualifier, called :code:`n_nren` is used to differentiate these non-DRAM accesses from DRAM accesses (which are using :code:`n_ras_a/b` signals).
 
 :code:`n_nren` is asserted for accesses for the lowest 1GB of physical address space.
 
@@ -142,7 +142,7 @@ For wait-state handling during DMA transfers see the :ref:`Wait states and DMA a
 Memory map
 ----------
 
-While most of the memory map is determined by external address decode circuitry, some aspects are controlled by Espresso. The top 4 address bits of the 4GB physical address space is used to define the number of wait-states. This leaves 256MB of physical address space, which is broken into 4 equally sized, 64MB regions:
+While most of the memory map is determined by external address decode circuitry, some aspects are controlled by Espresso V0. The top 4 address bits of the 4GB physical address space is used to define the number of wait-states. This leaves 256MB of physical address space, which is broken into 4 equally sized, 64MB regions:
 
 ================= ================== ======================== =======================
 Start address     End address        Usage                    Access qualifier signal

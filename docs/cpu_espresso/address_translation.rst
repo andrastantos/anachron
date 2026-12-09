@@ -1,7 +1,7 @@
 Address translation and protection
 ==================================
 
-In TASK mode Ristretto translates logical addresses by an offset:
+In TASK mode Espresso translates logical addresses by an offset:
 
 ::
 

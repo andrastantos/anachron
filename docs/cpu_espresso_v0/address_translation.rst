@@ -4,13 +4,13 @@ Address Translation
 Logical and Physical Addresses
 ------------------------------
 
-Espresso supports logical addresses in TASK mode. Logical addresses are mapped to physical addresses using a simple offset mechanism::
+Espresso V0 supports logical addresses in TASK mode. Logical addresses are mapped to physical addresses using a simple offset mechanism::
 
     <physical_address> = <logical_address> + <base_reg>
 
 A pair of base registers are provided. One (:code:`csr_pmem_base_reg`) used for instruction fetches, the other (:code:`csr_dmem_base_reg`) for memory loads and stores.
 
-In SCHEDULER mode, logical and physical addresses are the same, no translation is performed by Espresso.
+In SCHEDULER mode, logical and physical addresses are the same, no translation is performed by Espresso V0.
 
 Access rights and protection
 ----------------------------
@@ -36,7 +36,7 @@ This simple scheme enables basic process isolation, but any detailed management 
 
 .. admonition:: Why?
 
-    The canonical way of dealing with access rights and protections is through a paging MMU. Espresso doesn't have enough silicon area (remember, we try to work with 1.5um silicon process) to implement that. Thus, a much simpler protection scheme was needed.
+    The canonical way of dealing with access rights and protections is through a paging MMU. Espresso V0 doesn't have enough silicon area (remember, we try to work with 1.5um silicon process) to implement that. Thus, a much simpler protection scheme was needed.
 
     The separation of base- and limit-registers for code and data allows for some interesting shared library (and process) implementations. If a library (or an executable) is loaded multiple times, the code segments can be shared; only new data-segments need to be allocated: this is particularly important for memory-constrained systems.
 

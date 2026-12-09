@@ -4,11 +4,11 @@ Memory interface and memory map
 Memory interface
 ----------------
 
-Ristretto connects directly to DRAM: a multiplexed address bus, dedicated data pins, and :code:`n_ras`/:code:`n_cas` strobes that
+Espresso connects directly to DRAM: a multiplexed address bus, dedicated data pins, and :code:`n_ras`/:code:`n_cas` strobes that
 qualify the parts of an access. A few extra signals connect non-DRAM devices (EPROMs and I/O devices); all external
 peripherals are accessed through this interface.
 
-This gives glue-logic-free access to DRAM and the full bandwidth between the CPU and its memory: since Ristretto knows
+This gives glue-logic-free access to DRAM and the full bandwidth between the CPU and its memory: since Espresso knows
 the context of an access, it generates page-mode bursts. The interface is also economical in pins: the multiplexed
 address halves the address pins for one extra control signal. The cost is that non-DRAM devices need an address latch
 and are slower to access, which mostly affects devices that are already much slower than DRAM.
@@ -120,7 +120,7 @@ Data multiplexing (DDR)
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 DRAM needs roughly a 50% duty cycle on :code:`n_cas`: asserted for a minimum time, then de-asserted for about as long.
-Ristretto uses that to run two sets of DRAM on the same data bus: they share the address and data lines but have
+Espresso uses that to run two sets of DRAM on the same data bus: they share the address and data lines but have
 their own :code:`n_cas`, active in opposite halves of the core cycle (:code:`n_cas_0` for the low byte, :code:`n_cas_1` for the high
 byte). So the bus moves 16 bits per core cycle over 8 data pins.
 

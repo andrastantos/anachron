@@ -2,7 +2,7 @@ Clock
 =====
 
 The :code:`sys_clk` pin (the core's :code:`clk` port) carries twice the core clock: 16 MHz for an 8 MHz core. Its rising edges
-alternate between the start of a core cycle and its middle; Ristretto tells them apart by itself (:doc:`Clocking <impl_clocking>`,
+alternate between the start of a core cycle and its middle; Espresso tells them apart by itself (:doc:`Clocking <impl_clocking>`,
 "Clocking"). The core doesn't depend on the duty cycle of :code:`sys_clk`, but the bus pins change on both of its edges, and
 the quarter-cycle margins of the DRAM timing assume 50% (a 40/60 duty cycle takes about 6 ns off them at 8 MHz).
 
@@ -64,6 +64,6 @@ speed grade:
 
 (The pin and pad delays of an actual implementation reduce these: :ref:`DRAM margins with pads <impl_bus-bus-interface>`.)
 
-Ristretto is a static device: the clock can be arbitrarily slow, even stopped, without losing state. DRAM refresh
+Espresso is a static device: the clock can be arbitrarily slow, even stopped, without losing state. DRAM refresh
 stops with the clock, though: unless external means maintain the DRAM content, stopping or slowing the clock is
 ill-advised.

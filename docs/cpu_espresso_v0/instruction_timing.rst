@@ -1,7 +1,7 @@
 Instruction timing
 ==================
 
-This chapter lists how many clock cycles instructions take on Espresso. The numbers come from the RTL (:code:`rtl/espresso_v0/*.py`): they were read from the code and then measured by running short instruction sequences on the full core (:code:`BrewV1Top`) in the test rig of :code:`rtl/espresso_v0/test/rig.py`, assembled with the Brew toolchain, with code and data in DRAM.
+This chapter lists how many clock cycles instructions take on Espresso V0. The numbers come from the RTL (:code:`rtl/espresso_v0/*.py`): they were read from the code and then measured by running short instruction sequences on the full core (:code:`BrewV1Top`) in the test rig of :code:`rtl/espresso_v0/test/rig.py`, assembled with the Brew toolchain, with code and data in DRAM.
 
 The numbers assume:
 
@@ -47,7 +47,7 @@ Sustained fetch rate                              12 per 10 words    10 instruct
 Execution
 ---------
 
-Espresso issues one instruction per cycle, in order. A register written by an instruction is reserved in the register file until its write-back; any instruction reading *or writing* a reserved register waits. Write-after-write therefore stalls exactly like a true dependency.
+Espresso V0 issues one instruction per cycle, in order. A register written by an instruction is reserved in the register file until its write-back; any instruction reading *or writing* a reserved register waits. Write-after-write therefore stalls exactly like a true dependency.
 
 ================================================= ================== =================================================================
 Instruction                                       Cycles             Notes
@@ -82,7 +82,7 @@ Back-to-back 16-bit or 8-bit stores               3 each
 Branches
 --------
 
-Espresso predicts every branch not taken. A branch is decided in the second cycle of the execute stage; the :code:`do_branch` signal is registered, the fetch burst in flight is ended, and fetch restarts at the target.
+Espresso V0 predicts every branch not taken. A branch is decided in the second cycle of the execute stage; the :code:`do_branch` signal is registered, the fetch burst in flight is ended, and fetch restarts at the target.
 
 ================================================= ================== =================================================================
 Instruction                                       Cycles             Notes

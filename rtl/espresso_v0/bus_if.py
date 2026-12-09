@@ -18,15 +18,15 @@ TODO:
 
 Changes needed to co-exist with Disco and fix DMA timing.
 
-Espresso should (when programmed to) delay the start of a DRAM/I/O/DMA cycle if dram.n_wait is asserted.
-Espresso should (when programmed to) back-off DRAM cycle, if dram.n_wait is asserted in the same cycle as dram.n_ras_X is. Then, wait until dram.n_wait is de-asserted and retry.
-Espresso should (when programmed to) delay asserting dram.n_dack until after dram.n_ras is asserted and confirmed not-interfering with dram.n_wait
+Espresso V0 should (when programmed to) delay the start of a DRAM/I/O/DMA cycle if dram.n_wait is asserted.
+Espresso V0 should (when programmed to) back-off DRAM cycle, if dram.n_wait is asserted in the same cycle as dram.n_ras_X is. Then, wait until dram.n_wait is de-asserted and retry.
+Espresso V0 should (when programmed to) delay asserting dram.n_dack until after dram.n_ras is asserted and confirmed not-interfering with dram.n_wait
 
-Espresso should delay asserting dram.n_cas_X during DMA cycles until dram.n_wait is de-asserted.
+Espresso V0 should delay asserting dram.n_cas_X during DMA cycles until dram.n_wait is de-asserted.
 
-Espresso should sample dram.n_wait on the falling edge of clk.
+Espresso V0 should sample dram.n_wait on the falling edge of clk.
 
-Espresso should sample DMA requests on the falling edge of clk (this is in cpu_dma.py).
+Espresso V0 should sample DMA requests on the falling edge of clk (this is in cpu_dma.py).
 
 """
 

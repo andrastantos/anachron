@@ -17,7 +17,7 @@ Original Author: Shay Gal-on
 */
 
 /*
-   This is the port to the ESPRESSO core, run under iVerilog.
+   This is the port to the ESPRESSO V0 core, run under iVerilog.
    
    This means that we use the GPIO port instead of the UART for output.
 */

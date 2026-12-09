@@ -1,13 +1,13 @@
-Appendix E: Virtual process technology for Espresso
-===================================================
+Appendix E: Virtual process technology for Espresso V0
+======================================================
 
-Of course, Espresso is *actually* implemented in an FPGA. However, it is important to assess what would have been possible in its intended time-frame, the early '80s.
+Of course, Espresso V0 is *actually* implemented in an FPGA. However, it is important to assess what would have been possible in its intended time-frame, the early '80s.
 
 What technology node would it have used? Processors in the late '70-s used 3um NMOS process. The Intel 80286 used 1.5um in 1982.
 
 As far as processor speeds go, almost all 3um chips used speeds of less than, or around 5MHz. It was the 1.5um crop that managed to get to 8-10MHz clock ranges.
 
-For Espresso, the clock rate is very important, as its integrated memory controller directly ties processor speed to memory speed. To be useful, it must maximize memory bandwidth, which means a minimum of 6MHz clock (150ns access time DRAM) and a maximum of 12MHz (80ns access time DRAM). This in turn means that this chip would not have really been practical before the advent of 1.5um technology.
+For Espresso V0, the clock rate is very important, as its integrated memory controller directly ties processor speed to memory speed. To be useful, it must maximize memory bandwidth, which means a minimum of 6MHz clock (150ns access time DRAM) and a maximum of 12MHz (80ns access time DRAM). This in turn means that this chip would not have really been practical before the advent of 1.5um technology.
 
 To assess how well the design is doing, we need a way to back-project performance metrics to that ancient process node. Luckily `Dennard Scaling <https://en.wikipedia.org/wiki/Dennard_scaling>`_ gives us a way. All we need is some modern process. Here we're lucky again: the `Open Road <https://openroad.readthedocs.io/en/latest/>`_ initiative gives us the tools and even a PDK for 130nm.
 
@@ -45,7 +45,7 @@ From this, I can back-project to various earlier nodes, using Dennard scaling:
  3um      93mm^2          4.3MHz       60mm^2 for 80186; 33mm^2 for 8088; 64mm^2 for MC68000
 ========  ============== ============= ==========================================================================================
 
-According to `a rockwell paper <http://www.bitsavers.org/components/rockwell/Trends_in_Microcomputer_Technology_1977.pdf>`_ people estimated 40,000mil^2 (62mm^2) dies to be economical in the early '80s. Espresso would be rather cheap, if manufactured in 1.5 or 2u process nodes. 3u is not really feasible not just for die-size, but for speed reasons as well.
+According to `a rockwell paper <http://www.bitsavers.org/components/rockwell/Trends_in_Microcomputer_Technology_1977.pdf>`_ people estimated 40,000mil^2 (62mm^2) dies to be economical in the early '80s. Espresso V0 would be rather cheap, if manufactured in 1.5 or 2u process nodes. 3u is not really feasible not just for die-size, but for speed reasons as well.
 
 Timing-wise, the design seems to be closing at 100MHz (though I'm not quite sure about my constraints) at 130nm. If that's true, we are on target to hit about 8MHz in 1.5u.
 

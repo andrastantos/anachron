@@ -1,7 +1,7 @@
 Instruction timing
 ==================
 
-This page lists how many core cycles instructions take on Ristretto. The numbers were measured on the RTL in the test system (:code:`rtl/ristretto/tb`, Verilated) with :code:`rtl/ristretto/tb/itime.py`, which runs a short instruction sequence and prints the cycle in which each instruction retires; the sequences are in :code:`rtl/ristretto/tests/itime/`. A cost is the distance between an instruction's retirement and the previous one's.
+This page lists how many core cycles instructions take on Espresso. The numbers were measured on the RTL in the test system (:code:`rtl/espresso/tb`, Verilated) with :code:`rtl/espresso/tb/itime.py`, which runs a short instruction sequence and prints the cycle in which each instruction retires; the sequences are in :code:`rtl/espresso/tests/itime/`. A cost is the distance between an instruction's retirement and the previous one's.
 
 The numbers assume:
 
@@ -11,7 +11,7 @@ The numbers assume:
 Summary
 -------
 
-Ristretto executes one instruction per cycle in order, decoding, computing and writing back in the same cycle, so an instruction can use the result of the one before it without waiting. What sets the pace is instruction fetch: the bus delivers one 16-bit word per cycle, so straight-line code runs at one cycle per 16-bit word. A taken branch costs 3-5 cycles, loads and stores hold the execute stage until the bus has done its part, and a multiply takes 9 cycles. For a compiler: code size is speed, taken branches are moderately expensive, and there is no result latency to schedule around.
+Espresso executes one instruction per cycle in order, decoding, computing and writing back in the same cycle, so an instruction can use the result of the one before it without waiting. What sets the pace is instruction fetch: the bus delivers one 16-bit word per cycle, so straight-line code runs at one cycle per 16-bit word. A taken branch costs 3-5 cycles, loads and stores hold the execute stage until the bus has done its part, and a multiply takes 9 cycles. For a compiler: code size is speed, taken branches are moderately expensive, and there is no result latency to schedule around.
 
 Instruction fetch
 -----------------
@@ -155,18 +155,18 @@ Refresh
 
 Every :code:`refresh_counter` cycles (default 128) the bus interface owes a refresh and serves it at the highest priority between its other cycles: a one-cycle refresh cycle plus an idle cycle. It delays only a fetch burst or an access that wants the bus at that moment; in the load loop above, one iteration in eight takes 2 cycles longer.
 
-Compared with Espresso
-----------------------
+Compared with Espresso V0
+-------------------------
 
-Espresso's timing is in the archived book (:code:`docs/cpu_espresso_v0`, "Instruction timing").
+Espresso V0's timing is in the archived book (:code:`docs/cpu_espresso_v0`, "Instruction timing").
 
 .. list-table::
    :header-rows: 1
    :widths: 40 30 30
 
    * - Item
+     - Espresso V0
      - Espresso
-     - Ristretto
    * - ALU result latency
      - 3
      - 1 (next instruction)

@@ -1,7 +1,7 @@
 Pins
 ====
 
-Ristretto is meant for a 40-pin DIP package with a single 5 V supply.
+Espresso is meant for a 40-pin DIP package with a single 5 V supply.
 
 .. list-table::
    :header-rows: 1

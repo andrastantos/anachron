@@ -28,9 +28,9 @@ Putting all these features together, Espresso should have been a cheaper, higher
 The core
 --------
 
-The current implementation is Ristretto (:code:`rtl/ristretto`), which replaces the original Espresso core (its
-documentation is archived in :code:`docs/cpu_espresso_v0`) and will take over its name. It was written from scratch to
-be small: two pipeline stages, a fetch unit that bursts instruction words into an 8-word queue and an execute stage
+The current implementation (:code:`rtl/espresso`) replaces the original Espresso core, now called Espresso V0 (its RTL
+is archived in :code:`rtl/espresso_v0`, its documentation in :code:`docs/cpu_espresso_v0`). It was developed under the
+name Ristretto and took over the Espresso name on 2026-12-09. It was written from scratch to be small: two pipeline stages, a fetch unit that bursts instruction words into an 8-word queue and an execute stage
 that decodes, reads registers, computes and writes back in one cycle straight out of the queue. It integrates the
 DRAM / non-DRAM memory controller, a refresh generator, a DMA controller with split-bus operation and a timer, and it
 has about half the original core's area (see :doc:`results`).
@@ -41,5 +41,5 @@ These pages describe what a system designer and system software see of the proce
 (:doc:`bus_interface`, :doc:`dma`, :doc:`timer`), and the :doc:`instruction_timing`. The implementation follows:
 :doc:`uarch`, :doc:`impl_clocking`, :doc:`impl_bus` and :doc:`tried`, then the :doc:`results` (area, timing, performance).
 
-The instructions Ristretto implements, with the Brew instruction-set simulator as the primary source, are listed in
-:doc:`spec`; the places where that simulator should say more are in :doc:`iss_followups`. What is left before Ristretto replaces Espresso, and what is unfinished in it, is in :doc:`open_work`.
+The instructions Espresso implements, with the Brew instruction-set simulator as the primary source, are listed in
+:doc:`spec`; the places where that simulator should say more are in :doc:`iss_followups`. What is left of retiring Espresso V0, and what is unfinished in the current core, is in :doc:`open_work`.

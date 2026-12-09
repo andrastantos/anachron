@@ -1,14 +1,14 @@
-What Ristretto implements
+What Espresso implements
 =========================
 
-Ristretto is an implementation of the Brew ISA for the Anachron system, written from scratch to be small. This page is the contract it is built and tested against. It is not an ISA description: the ISA is in :code:`brew/docs_src`.
+Espresso is an implementation of the Brew ISA for the Anachron system, written from scratch to be small. This page is the contract it is built and tested against. It is not an ISA description: the ISA is in :code:`brew/docs_src`.
 
 **Sources, in order of precedence:**
 
 1. The instruction-set simulator (ISS), :code:`brew-binutils-gdb`: :code:`opcodes/brew-decode.c` (:code:`brew_sim_insn`: every instruction's semantics), :code:`sim/brew/interp.c` (:code:`sim_engine_run`, :code:`step`: instruction stepping, exceptions, mode changes), :code:`sim/brew/models.c` (the Anachron system model, named :code:`espresso`: memory map, protection, CSRs). The reference run is :code:`brew-none-elf-run --model espresso --environment operating`.
 2. The system interface, the pages of this book (pins, clock, memory interface, memory map, exceptions, CSRs, peripherals), and the ISA documents in :code:`brew/docs_src`. Where the ISS is silent and the book had to decide, the case is listed in :doc:`iss_followups`: it marks a place where the ISS should say more.
 
-Behaviour is defined at the architectural level: results, memory contents, exceptions and their CSR values, mode changes. Cycle timing is free (the ISS has none; Ristretto's is in :doc:`instruction_timing`) except for the external bus protocol, which must be what the Anachron system's memories and devices expect.
+Behaviour is defined at the architectural level: results, memory contents, exceptions and their CSR values, mode changes. Cycle timing is free (the ISS has none; Espresso's is in :doc:`instruction_timing`) except for the external bus protocol, which must be what the Anachron system's memories and devices expect.
 
 Programmer-visible state
 ------------------------
@@ -19,7 +19,7 @@ Programmer-visible state
 * The load-lock: one address and a valid bit (:code:`memll` sets, :code:`memsc` checks and clears; any mode change and reset clear it).
 * CSRs (below).
 
-The type-less variant only: every register is INT32. Register types do not exist in Ristretto.
+The type-less variant only: every register is INT32. Register types do not exist in Espresso.
 
 Instruction length
 ------------------
@@ -46,7 +46,7 @@ Field names: the first word is :code:`D C B A` (bits 15..12, 11..8, 7..4, 3..0);
      - switch to TASK mode (fetch continues at :code:`$tpc`)
    * - Power
      - :code:`9000` :code:`woi`, :code:`a000` :code:`pflush`
-     - :code:`pflush`: no effect. :code:`woi`: no effect in the ISS; Ristretto waits for an interrupt (see :doc:`iss_followups`)
+     - :code:`pflush`: no effect. :code:`woi`: no effect in the ISS; Espresso waits for an interrupt (see :doc:`iss_followups`)
    * - Fence
      - :code:`.001` with bits 15..12 as flags
      - no effect (in-order, single master for the CPU)
@@ -130,7 +130,7 @@ CSR addresses are 16 bits. In TASK mode an access to address :code:`x` goes to :
      - Name
      - Access
      - Reset
-     - Ristretto
+     - Espresso
    * - 0x0000
      - :code:`csr_ecause`
      - R, clears on read

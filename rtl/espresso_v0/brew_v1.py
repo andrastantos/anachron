@@ -45,7 +45,7 @@ class BrewV1Top(GenericModule):
 
     def construct(self, nram_base: int = 0x0, has_multiply: bool = True, has_shift: bool = True, page_bits: int = 7, icache_lines: int = 0, icache_line_words: int = 8, icache_cwf: bool = True, icache_abandon: bool = True):
         # icache_lines != 0 replaces the instruction buffer with an instruction cache of that many lines of
-        # icache_line_words 16-bit words (Bica); 0 is Espresso. icache_cwf: critical word first line fills;
+        # icache_line_words 16-bit words (Bica); 0 is Espresso V0. icache_cwf: critical word first line fills;
         # icache_abandon: a taken branch to another line abandons the running fill (icache.py)
         self.nram_base = nram_base
         self.has_multiply = has_multiply

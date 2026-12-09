@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.abspath("./_ext"))
 
 # -- Project information -----------------------------------------------------
 
-project = 'Espresso processor (v0, archived)'
+project = 'Espresso V0 processor (v0, archived)'
 copyright = '2022, Andras Tantos'
 author = 'Andras Tantos'
 

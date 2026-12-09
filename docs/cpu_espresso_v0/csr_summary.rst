@@ -1,13 +1,13 @@
 Control and Status Register Summary
 ===================================
 
-Espresso has a set of internal peripherals and registers controlling its operation. These are collectively called CSRs. CSRs are accessible though special instructions. There are a total of 65536 CSR register addresses available, however most of them are not used.
+Espresso V0 has a set of internal peripherals and registers controlling its operation. These are collectively called CSRs. CSRs are accessible though special instructions. There are a total of 65536 CSR register addresses available, however most of them are not used.
 
 Accessing
 
 CSR addresses above 0x8000 are accessible from both TASK and SCHEDULER mode, while addresses below that are only accessible from SCHEDULER mode.
 
-Some CSRs have pre-defined meaning in the Brew architecture, while there is a set that's specific to Espresso.
+Some CSRs have pre-defined meaning in the Brew architecture, while there is a set that's specific to Espresso V0.
 
 The following CSRs are defined:
 

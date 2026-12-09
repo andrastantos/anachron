@@ -84,9 +84,9 @@ nWAIT        ````````\_______________________________________________/``````````
 We have to be careful about connecting nBUSY to nWAIT in that:
 - It should *not* get connected when nNRAM is active (i.e. I/O cycles)
 - It should *not* be connected for DMA cycles (any of nDACK is active)
-- To support DMA into VRAM, nDACK must be delayed up until arbitration process is finished. **This is a change to current DMA timing on Espresso**
+- To support DMA into VRAM, nDACK must be delayed up until arbitration process is finished. **This is a change to the DMA timing of Espresso V0**
 - I/O nWAIT should *only* be connected to nWAIT during nNRAM and DMA cycles, or be guaranteed to be inactive during those cycles.
-- Espresso has to have configuration registers controlling which bank (nRAS_A/nRAS_B/nNRAM) should use nWAIT in what way **This is a change to current Espresso CSRs**
+- Espresso has to have configuration registers controlling which bank (nRAS_A/nRAS_B/nNRAM) should use nWAIT in what way **This is a change to Espresso V0's CSRs**
 - Disco can't generate wait-states during register accesses.
 
 **The way this is hooked up on A1_Micro_ATX is that ISA iochrdy can drive nCPU_WAIT at any time. This is fine for well-behaving ISA cards that only assert this signal when addressed, which should be all of them. Not sure if it's worth the trouble fixing**
@@ -103,7 +103,7 @@ Priority inversion?
 -------------------
 I don't think that's an issue: if Espresso starts a transfer and, during the burst Disco decides it needs the bus, it will start it's cycle one clock after nRAS is released by Espresso. Since Espresso *has to* release nRAS between bursts to honor precharge timing requirements on the DRAM, this will happen after every burst. At that point, even if Espresso decides to start a new burst as soon as possible, Disco will win arbitration and thus will get ownership of the bus.
 
-As longs as Espresso doesn't *execute* from VRAM, it's bursts are limited to 3 cycles (32-bit reads or writes). Right now Espressos max fetch burst is 8x16-bits long, which is 10 cycles. In an expensive setup, where VRAM is separate, we can assume that Espresso will not execute from VRAM. At least not when used properly.
+As longs as Espresso doesn't *execute* from VRAM, it's bursts are limited to 3 cycles (32-bit reads or writes). Espresso V0's max fetch burst is 8x16-bits long, which is 10 cycles. In an expensive setup, where VRAM is separate, we can assume that Espresso will not execute from VRAM. At least not when used properly.
 
 In a cheap setup, where VRAM *is* the only RAM, long bursts of Espresso fetches could potentially be a problem. If Discos bursts are as long as Espressos' are, we can guarantee about 50% of bus time to Disco. On a system such as that, the total amount of memory is most likely 128k. Out of that, we can probably not afford more than 32k for a frame buffer, so max resolution is ~320x240@4bpp. That's not stretching the memory bandwidth limits so we're fine.
 

@@ -39,7 +39,7 @@ Threads, tasks and processes
 
 For scheduling purposes, these objects are put into several active and inactive lists. The scheduler maintains these lists.
 
-While there is a lot of pointer-chasing involved in the current layout, that should not be a problem for something as simple as Espresso. In fact, compactness of memory matters more. However, the actual container structure might be worth abstracting out (i.e. next pointers) to make migration easier once we get to architectures that hate this kind of thing.
+While there is a lot of pointer-chasing involved in the current layout, that should not be a problem for something as simple as Espresso V0. In fact, compactness of memory matters more. However, the actual container structure might be worth abstracting out (i.e. next pointers) to make migration easier once we get to architectures that hate this kind of thing.
 
 Call State Block (CSB)
 ----------------------
@@ -105,7 +105,7 @@ Offset   Name                     Notes
 Shared libraries
 ----------------
 
-Without a proper MMU, shared libraries are somewhat limited. Espresso provides separate base- and limit registers for code and data, which allows for shared libraries in two ways: common data shared libraries share data base- and limit registers with their callers, but have their own code base- and limit registers, while private data shared libraries have their own data and code segments in memory.
+Without a proper MMU, shared libraries are somewhat limited. Espresso V0 provides separate base- and limit registers for code and data, which allows for shared libraries in two ways: common data shared libraries share data base- and limit registers with their callers, but have their own code base- and limit registers, while private data shared libraries have their own data and code segments in memory.
 
 In some ways, this is similar to an RPC, but in other, critical ways, it's different.
 

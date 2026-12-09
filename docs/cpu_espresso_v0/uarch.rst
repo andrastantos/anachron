@@ -1,10 +1,10 @@
-Micro-architecture of Espresso
-==============================
+Micro-architecture of Espresso V0
+=================================
 
 Implementation in a nutshell
 ----------------------------
 
-Espresso is a rather bare-bones pipelined RISC implementation. It has no caches, no MMU even. It stalls for loads and stores, does in-order issue and execution. It doesn't have a branch predictor, or to be more precise, it predicts all branches not taken. Something that might be a tiny bit outside the mold is that it has a pre-fetch stage (and the requisite instruction queue).
+Espresso V0 is a rather bare-bones pipelined RISC implementation. It has no caches, no MMU even. It stalls for loads and stores, does in-order issue and execution. It doesn't have a branch predictor, or to be more precise, it predicts all branches not taken. Something that might be a tiny bit outside the mold is that it has a pre-fetch stage (and the requisite instruction queue).
 
 Another slightly unusual feature is that the 'execute' stage encompasses memory accesses, but has a two-cycle latency.
 
@@ -13,14 +13,14 @@ All in all, pretty basic.
 Memory model
 ~~~~~~~~~~~~
 
-Espresso has a rather simplified memory model:
+Espresso V0 has a rather simplified memory model:
 
 Loads and stores are performed in-order and they stall the pipeline until completion (in case of writes, until the bus interface can initiate the transfer).
 
 The pipeline
 ------------
 
-Espresso is using a simple 5-stage pipeline.
+Espresso V0 is using a simple 5-stage pipeline.
 
 .. todo:: add block diagrams
 
@@ -45,11 +45,11 @@ Upon a branch, a burst is allowed to proceed if the target address is within the
 
 The instruction buffer is responsible for logical to physical address translation and checking for access violations. If the fetched data is outside of the allowed bounds, the :code:`fetch_av` flag is set and passed along with the data.
 
-Since fetches are speculative (in that Espresso always speculates straight line execution), access violation exceptions are not raised in the fetch state. Instead, the :code:`fetch_av` flag is maintained all the way to the execute stage, where it is turned into an actual exception. If a branch earlier in the instruction stream diverts execution, the exception flag - along with it's instruction code - will be ignored.
+Since fetches are speculative (in that Espresso V0 always speculates straight line execution), access violation exceptions are not raised in the fetch state. Instead, the :code:`fetch_av` flag is maintained all the way to the execute stage, where it is turned into an actual exception. If a branch earlier in the instruction stream diverts execution, the exception flag - along with it's instruction code - will be ignored.
 
 The instruction queue :code:`InstQueue` is not much more than a simple FIFO buffer of eleven 16-bit entries. The depth of the FIFO is set such that a complete 8-beat burst can fit in there, while still holding enough entries for the bus interface latency.
 
-The instruction queue is emptied by the instruction assembler unit, :code:`InstAssembly`. This unit decodes the instruction length and collects the required number of words (one two or three for Espresso) and presenting the complete instruction to decode. Since instruction length is decoded in this stage, it is also passed along to the decode stage.
+The instruction queue is emptied by the instruction assembler unit, :code:`InstAssembly`. This unit decodes the instruction length and collects the required number of words (one two or three for Espresso V0) and presenting the complete instruction to decode. Since instruction length is decoded in this stage, it is also passed along to the decode stage.
 
 Instruction Decode
 ~~~~~~~~~~~~~~~~~~
@@ -111,7 +111,7 @@ The bus interface accepts requests from the following sources (in decreasing pri
 
 The internal refresh generator - if enabled - periodically generates RAS-only refresh cycles needed by DRAM.
 
-The integrated DMA engine of Espresso can generate transactions using the bus interface. These transactions are 8-bit wide and are serviced using non-DRAM timings, even if the target address is in the DRAM region. During DMA transactions, the data bus is floated: for DMA transfers the expectation is that the externally addressed DMA master will provide or accept the data from the transfer.
+The integrated DMA engine of Espresso V0 can generate transactions using the bus interface. These transactions are 8-bit wide and are serviced using non-DRAM timings, even if the target address is in the DRAM region. During DMA transactions, the data bus is floated: for DMA transfers the expectation is that the externally addressed DMA master will provide or accept the data from the transfer.
 
 The DMA engine can also request the bus interface to completely relinquish control of the bus (for external bus-masters). In these cases the bus interface tri-states all of its outputs and monitors the end of the bus-master activity mediated by the :code:`valid` signal on the DMA request interface.
 
@@ -123,7 +123,7 @@ An internal state-machine keeps track of the various cycles involved in generati
 
 This state-machine always returns to the 'idle' state between requests. Fixed priority requestor arbitration happens in this state.
 
-The bus interface uses both clock edges to generate the proper transitions on the bus. Because of this, the clock input to Espresso must have 50% duty-cycle.
+The bus interface uses both clock edges to generate the proper transitions on the bus. Because of this, the clock input to Espresso V0 must have 50% duty-cycle.
 
 To ensure glitch-free drive of the control signals (mostly n_cas_0/1), control signals are registered on the appropriate clock edge and minimal post-flop muxing is utilized. Further logic tricks are used to ensure no more than one signal changes on any particular clock-edge on these output logic signals ensuring that LUT outputs will not glitch during transitions.
 
@@ -152,7 +152,7 @@ Bits     Name                             Reset value Description
 Memory refresh
 ..............
 
-Espresso contains integrated memory refresh logic. This consists of a timing controller and an address counter. The refresh timing controller has a programmable 8-bit divider, that is used to generate refresh requests. Every time a refresh is requested, the refresh address is incremented, until it wraps around after 2047.
+Espresso V0 contains integrated memory refresh logic. This consists of a timing controller and an address counter. The refresh timing controller has a programmable 8-bit divider, that is used to generate refresh requests. Every time a refresh is requested, the refresh address is incremented, until it wraps around after 2047.
 
 The refresh counter defaults to a value of 0x80, resulting in a refresh request every 128 clock cycles. At a clock frequency of 8.3MHz or higher, this default setting provides proper refresh for most DRAM devices. If a different clock rate is used, or if the DRAM used requires special timing, the refresh rate needs to be re-programmed.
 

@@ -36,7 +36,7 @@ With the 8 MHz clock the column address and the write data changed at the edge o
 edge falls between the two CAS pulses of a double-pumped bus), and three delay cells in front of each CAS fall
 (:code:`cells.DramCas`, removed) bought a few ns of t_ASC and t_DS at the cost of t_CAC.
 
-:code:`scripts/ristretto_io.sdc` and :code:`scripts/io_timing.sh SYNTH_DIR [LIB] [WIRE_LOAD]` (run by :code:`synth15.sh`): the CAS pins
+:code:`scripts/espresso_io.sdc` and :code:`scripts/io_timing.sh SYNTH_DIR [LIB] [WIRE_LOAD]` (run by :code:`synth15.sh`): the CAS pins
 are generated clocks of the pin clock's rising edges (the non-DRAM strobe's input of :code:`CasGate` disabled in them); read
 data is constrained from CAS falling, the address and write data against it (setup and hold), t_AA and t_RAC through
 a measured core input delay. :code:`io_timing.sh` prints the largest DRAM parameters the netlist allows, at the core's pins
@@ -94,8 +94,8 @@ clock (40/60 takes ~6 ns off them); the core itself no longer depends on any dut
 pad, 8 nH of package, 10 nH of trace) into the DRAM load, and an input pad (ESD and a receiver, 1.1 / 1.4 ns), and
 :code:`io_timing.sh` times the netlist with them. Delays are to the DRAM pin crossing its TTL thresholds: the earliest
 (rising through 0.8 V, falling through 2.4 V) for hold-type checks, the latest for setup-type ones, each signal group
-separately (:code:`ristretto_io.sdc` takes :code:`ristretto_cas_fall_min/_max`, :code:`_cas_rise_min`, :code:`_ras_fall_max`, :code:`_addr_min/_max`,
-:code:`_dout_min/_max`, :code:`_pad_in`; the old :code:`ristretto_pad_out` / :code:`_addr_skew` remain as their defaults). No output rings
+separately (:code:`espresso_io.sdc` takes :code:`espresso_cas_fall_min/_max`, :code:`_cas_rise_min`, :code:`_ras_fall_max`, :code:`_addr_min/_max`,
+:code:`_dout_min/_max`, :code:`_pad_in`; the old :code:`espresso_pad_out` / :code:`_addr_skew` remain as their defaults). No output rings
 across a threshold. Not modelled: ground bounce of simultaneously switching outputs, transmission-line effects of
 long traces, the board's own skews.
 
@@ -103,7 +103,7 @@ Loads (pF) for 256-kbit parts (KM41256-class input capacitance: address and data
 plus traces: **worst**, two banks of 16 × 1-bit chips: CAS of a byte lane 143 (16 chips), RAS 143, address 180
 (32 chips), a data bit 34; **light**, two banks of 4 × 4-bit chips: 42, 42, 55, 24. Pad delays (worst, 400 µm, slow
 corner): CAS falling 8.7-13.8 ns, rising from 5.8 ns, address 6.5-16.5 ns, data out 4.0-6.0 ns. The largest DRAM
-parameters Ristretto allows at the DRAM's pins (large wire load; ns; pdk_15 library with nrd/nrs):
+parameters Espresso allows at the DRAM's pins (large wire load; ns; pdk_15 library with nrd/nrs):
 
 .. list-table::
    :header-rows: 1
@@ -165,7 +165,7 @@ board (as large DRAM arrays did; about the light configuration's numbers, minus 
 to the row at the E0 where RAS (or :code:`n_nren`) fell, both from :code:`clk_a` flip-flops, so t_ASR was about 0 at the core's
 pins (the address a flip-flop and a multiplexer late against RAS's flip-flop and inverter) and negative at the DRAM,
 where the heavily loaded address net arrives up to ~8 ns after RAS at the slow corner; 256-kbit parts want t_ASR >= 0.
-Nothing checked it (:code:`ristretto_io.sdc` had no row-address checks), and the test benches' DRAM models latched the row
+Nothing checked it (:code:`espresso_io.sdc` had no row-address checks), and the test benches' DRAM models latched the row
 5-10 ns after RAS fell, so it couldn't show. Now:
 
 - A falling-edge register on the pin clock takes, at Q3, the row of the cycle that will start at the next E0
@@ -177,10 +177,10 @@ Nothing checked it (:code:`ristretto_io.sdc` had no row-address checks), and the
   straight from its own address in parallel with the arbitration (the owner then selects one of four bits; comparing
   behind the owner's multiplexers cost 5.5 ns of slack at the slow corner). A request that came or changed after Q3
   waits one cycle. In every test the requests had settled by Q3: every program runs in the same cycles as before.
-- STA: paths into :code:`row_early` / :code:`row_shown` have until Q3 (:code:`ristretto.sdc`: multicycle 2 on the pin clock's falling
+- STA: paths into :code:`row_early` / :code:`row_shown` have until Q3 (:code:`espresso.sdc`: multicycle 2 on the pin clock's falling
   edges; :code:`row_early` loads only at Q3, :code:`row_shown` a constant at Q1). spltbus_cfg's latches joined the two-cycle
-  configuration latches (their path into the arbitration exceeded half a cycle). :code:`ristretto_io.sdc` checks the row
-  against RAS and :code:`n_nren` in a second analysis (:code:`ristretto_row_pass`, run by :code:`io_timing.sh`: RAS and :code:`n_nren` as
+  configuration latches (their path into the arbitration exceeded half a cycle). :code:`espresso_io.sdc` checks the row
+  against RAS and :code:`n_nren` in a second analysis (:code:`espresso_row_pass`, run by :code:`io_timing.sh`: RAS and :code:`n_nren` as
   clocks falling at E0); :code:`pad_delays.py` adds RAS's earliest fall and an :code:`n_nren` load (25 pF: the board's row latch,
   the decoder).
 - Every test bench now stops on a row-address setup violation (the address pins changed less than 15 ns, three
@@ -269,7 +269,7 @@ section is the implementation.
 - **Arbitration**: high-priority channels before low-priority ones, round robin within each group (documented);
   among the requesters of the bus, refresh, DMA, data, fetch (documented), so a burst-mode channel whose request
   stays up holds the CPU off the bus until its block is done.
-- **Bus cycle** (Ristretto's): a DRAM cycle with non-DRAM timing, one byte: :code:`dma_first` (RAS falls; row address in
+- **Bus cycle** (Espresso's): a DRAM cycle with non-DRAM timing, one byte: :code:`dma_first` (RAS falls; row address in
   the first half, then the column), :code:`dma_wait` (the wait states of address bits 31..28 minus one, then :code:`n_wait`:
   documented, "always used, even for DRAM"), :code:`dma_last`. RAS, :code:`n_dack` and :code:`n_we` for the whole cycle; the data bus
   isn't driven. CAS: for a read (memory to I/O) from :code:`dma_wait` on, so the DRAM's data is on the bus well before the
@@ -318,7 +318,7 @@ CSRs (SCHEDULER mode only), all reset to 0:
 
 **Tested** by :code:`tb/dma_test.py` (in :code:`run_tests.sh`, both configurations, four seeds of random power-on state):
 :code:`tests/dma.s` drives all four channels against test-bench devices (:code:`tb/gen_system.py`, under
-:code:`RISTRETTO_DMA_TEST`): single-mode I/O to memory with its interrupt waking :code:`woi`, burst memory to I/O with an active
+:code:`ESPRESSO_DMA_TEST`): single-mode I/O to memory with its interrupt waking :code:`woi`, burst memory to I/O with an active
 low, synchronous request and two internal wait states, two channels at once (round robin), high against low
 priority, external wait states from a device (:code:`n_wait`), CSR read-back, and a bus master that takes the bus every
 3,000 cycles for 30, checking every cycle that the core has let go. The script checks the program's result, the

@@ -5,7 +5,7 @@ Latte is a second generation processor based on the Brew ISA. It is targeting 1u
 
 Latte is intended to be pin-compatible with Espresso, which means, still only an 8-bit external bus, albeit at ~twice the speed. This is enabled by FPM memories.
 
-Latte - just as Ristretto - uses a double-speed clock. So, for an 8MHz bus, it would be using a 16MHz clock. The major changes are as follows:
+Latte - just as Espresso - uses a double-speed clock. So, for an 8MHz bus, it would be using a 16MHz clock. The major changes are as follows:
 
 - Internal pipeline is single-cycle; that is up to twice as fast as the bus, which stays at clk/2 rate
 - Memory stores are posted, don't block the pipeline

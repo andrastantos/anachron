@@ -3,10 +3,10 @@ Tried and not kept
 
 **Tri-state multiplexers** (2026-12-01). The wide multiplexers as tri-state buses: every source bit drives a shared
 wire through pdk_15's custom tri-state inverter :code:`ivt1v0x05` (4 transistors, 4 tracks; kept in pdk_15), the selects
-one-hot. The code is in :code:`rtl/ristretto/doc/experiments/tristate-muxes.diff.txt` (applies to the tree it was reverted to, anachron
+one-hot. The code is in :code:`rtl/espresso/doc/experiments/tristate-muxes.diff.txt` (applies to the tree it was reverted to, anachron
 :code:`2024330`; :code:`git apply`): :code:`cells.TriBus` (n sources × w bits, optional groups joined by a NAND), a :code:`tristate`
 parameter (9th CLI argument), the register file's read ports, the fetch window, and the bus wire load in
-:code:`scripts/ristretto.sdc`.
+:code:`scripts/espresso.sdc`.
 
 - Where: the register file's two read ports (16 sources × 32 bits; as two half buses of 8 registers plus an idle
   constant-0 driver each, joined by a NAND per bit, index 15 = both idle) and the fetch window (3 × 8 sources × 17
@@ -35,7 +35,7 @@ parameter (9th CLI argument), the register file's read ports, the fetch window, 
 shifter of L levels shifting by up to 2^L - 1 bits per pass, the first pass in the decode cycle (shifts by less than
 2^L stay single-cycle), further passes in an execute state that keeps the partial result in the memory unit's data
 register (as the multiplier does) with a 5-bit remaining count; a shift took ceil(amount / (2^L - 1)) cycles. The code
-is in :code:`rtl/ristretto/doc/experiments/multicycle-shifter.diff.txt` (applies to anachron :code:`2cc65a3`: CLI arguments 13 :code:`shift_levels`,
+is in :code:`rtl/espresso/doc/experiments/multicycle-shifter.diff.txt` (applies to anachron :code:`2cc65a3`: CLI arguments 13 :code:`shift_levels`,
 14 :code:`shift_bidir`).
 
 .. list-table::

@@ -72,7 +72,7 @@ ANDed with :code:`clk_en` (a reset held through a cycle would otherwise also act
     "config": {"hscale": 2}
    }
 
-Static timing (:code:`scripts/ristretto.sdc`): the pin clock is created on :code:`clk` (62.5 ns), :code:`clk_a` and :code:`clk_b` are
+Static timing (:code:`scripts/espresso.sdc`): the pin clock is created on :code:`clk` (62.5 ns), :code:`clk_a` and :code:`clk_b` are
 generated clocks at the gates' AND cells (edges 1 2 5 and 3 4 7 of the pin clock), and all clocks are propagated, in
 the setup runs too. Yosys builds no clock tree, so :code:`scripts/synth15.sh` adds one to the netlist before timing it
 (:code:`CTS=1` of :code:`pdk_15/scripts/synth15.sh`, :code:`pdk_15/scripts/clock_tree.py`): every net driving more than 16 clock pins
@@ -119,7 +119,7 @@ benchmark kernels; :code:`tests/system.s`, with four, runs the same 598 cycles: 
 hides behind fetch).
 
 Timing: a written value appears in the middle of the access cycle, so readers that may use it in that cycle are
-timed from the latch's opening (:code:`scripts/ristretto.sdc` leaves :code:`*u_cfg` out of the register file's two-cycle
+timed from the latch's opening (:code:`scripts/espresso.sdc` leaves :code:`*u_cfg` out of the register file's two-cycle
 exception): the bus interface's configuration (bank size, refresh) and the timer meet that. Two groups get a
 two-cycle exception, each backed by the RTL: the protection registers (written only in SCHEDULER mode, read only by
 TASK-mode translation, which can't start before the cycle after the access) and the DMA controller's limit and config
@@ -162,6 +162,6 @@ slow corner (CSR writes 69.5, exceptions 71.4, a memory instruction starting 71.
 :code:`memll` load completing) settles at 18 ns, so :code:`ll_addr` is a latch (30 bits, ~0.09 mm²). Its data comes from :code:`maddr`;
 hold at the latches' data pins is at least +6.2 ns.
 
-Timing constraints (:code:`scripts/ristretto.sdc`): paths from the data latches (register file, fetch queue, :code:`ll_addr`) are
+Timing constraints (:code:`scripts/espresso.sdc`): paths from the data latches (register file, fetch queue, :code:`ll_addr`) are
 two-cycle paths (a latch's new value is first used in the next cycle), but not paths from the clock gates' own
 latches (:code:`*u_latch`), whose output must settle at the gate's AND while its clock is low.
