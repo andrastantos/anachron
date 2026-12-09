@@ -17,18 +17,18 @@
             "name": "Python: Espresso BCT",
             "type": "python",
             "request": "launch",
-            "program": "${workspaceFolder}/rtl/v1/test/test_cpu_bct.py",
+            "program": "${workspaceFolder}/rtl/espresso_v0/test/test_cpu_bct.py",
             "console": "integratedTerminal",
-            "cwd": "${workspaceFolder}/rtl/v1/test",
+            "cwd": "${workspaceFolder}/rtl/espresso_v0/test",
             "justMyCode": false
         },
         {
             "name": "Python: gen_anacron_fpga",
             "type": "python",
             "request": "launch",
-            "program": "${workspaceFolder}/rtl/v1/gen_anacron_fpga.py",
+            "program": "${workspaceFolder}/rtl/espresso_v0/gen_anacron_fpga.py",
             "console": "integratedTerminal",
-            "cwd": "${workspaceFolder}/rtl/v1",
+            "cwd": "${workspaceFolder}/rtl/espresso_v0",
             "justMyCode": false
         },
         {

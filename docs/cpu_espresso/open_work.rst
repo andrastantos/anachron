@@ -39,9 +39,6 @@ Espresso's RTL, with Bica (Espresso with an instruction cache, built on Espresso
    * - Board schematics (:code:`boards/a1_micro_atx/cpu.kicad_sch`, :code:`boards/lib/anachron.kicad_sym`)
      - Draw Espresso's pinout and clock
      - Update for the changes below
-   * - Shared files at the top of :code:`rtl/` (:code:`brew_types.py`, :code:`brew_utils.py`, :code:`reg_file.py`, :code:`cache.py`, :code:`fe_decode.py`, :code:`inst_fifo.py`)
-     - Not checked whether only Espresso uses them
-     - Check before deleting
 
 What a system built for Espresso must change
 --------------------------------------------

@@ -105,7 +105,7 @@ Intel 80486      1989                                      0.3
 .. [#note_cost] Cost estimation is based on silicon area ratio and package pin-count ratio of the Intel 80286.
 
 CoreMark
-........
+~~~~~~~~
 
 I managed to get my hands on a number of old PC motherboards, so I could actually run some comparisons. I've used CoreMark as the benchmark of choice, because it's relatively modern, yet - being targeted at embedded platforms - it's rather unassuming. It doesn't try to draw on a display, not interested in vector processing or 3D graphics performance, the stuff of modern benchmarks.
 
@@ -157,7 +157,7 @@ It's also important to note that Espresso would not be able to run at 33MHz or a
 Still, the comparison shows the future potential of the Brew architecture: an updated memory interface (with FPM support), some internal instruction cache to decouple the CPU clock for memory speed and it would be quite competitive with more advanced Intel processors.
 
 Synthesis
-.........
+~~~~~~~~~
 
 Another way to compare the core to its contemporaries is through synthesis. I don't have access to the original cores (they weren't written in Verilog anyways), but there have been several efforts in accurate re-implementations of some of the CPUs of the era. One can at least synthesize those to see how Espresso compares to them:
 
