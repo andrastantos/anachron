@@ -1,5 +1,5 @@
 """
-Split-bus operation of channel 0's pins (docs/cpu_espresso/dma.md, "Split-bus support"): the configuration register
+Split-bus operation of channel 0's pins (docs/cpu_espresso/dma.rst, "Split-bus support"): the configuration register
 and the request input. The protocol itself (vacating the bank, the grant, the I/O interlock) is in the bus interface
 (bus_if.py), which gets this block's outputs through SplitBusIf.
 

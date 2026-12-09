@@ -1,8 +1,10 @@
 #!/bin/sh
-# extract.sh [CPU_SV]: regenerate the bus timing diagrams (docs/cpu_espresso/external_bus_timing.md) from a simulation.
+# extract.sh [CPU_SV]: regenerate the bus timing diagrams (docs/cpu_espresso/external_bus_timing.rst, dma.rst) from a simulation.
 # Builds the test system with RISTRETTO_DMA_TEST and RISTRETTO_PINLOG (pin log, tb/gen_system.py) around CPU_SV
 # (default build/ristretto.sv), runs cycles.s (DRAM and non-DRAM cycles) and tests/dma.s (DMA cycles, bus-master
-# grant), and writes the WaveDrom sources (gen.py) and their SVGs (render.sh) into this directory.
+# grant), and writes the WaveDrom sources (gen.py) into build/timing/json. The book's pages hold the diagrams
+# inline: paste a regenerated NAME.json, indented by three spaces, into the wavedrom directive after the page's
+# ".. diagram: NAME" comment.
 set -e
 T=$(cd "$(dirname "$0")" && pwd); R=$(cd "$T/../.." && pwd)
 CPU=${1:-$R/build/ristretto.sv}
@@ -20,5 +22,5 @@ run() {     # run SRC DIR
 }
 run $T/cycles.s $W/cycles
 run $R/tests/dma.s $W/dma 100000000
-python3 $T/gen.py $W/cycles/pins.txt $W/dma/pins.txt $T
-$T/render.sh
+mkdir -p $W/json
+python3 $T/gen.py $W/cycles/pins.txt $W/dma/pins.txt $W/json

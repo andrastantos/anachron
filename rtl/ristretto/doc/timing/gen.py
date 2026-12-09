@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""gen.py CYCLES_PINS DMA_PINS OUTDIR: the WaveDrom sources of the bus timing diagrams (docs/cpu_espresso/external_bus_timing.md)
-from two pin logs of the test system (tb/gen_system.py, RISTRETTO_PINLOG): one of cycles.s, one of tests/dma.s.
-extract.sh runs the whole flow.
+"""gen.py CYCLES_PINS DMA_PINS OUTDIR: the WaveDrom sources of the bus timing diagrams (docs/cpu_espresso/external_bus_timing.rst
+and dma.rst, which hold them inline: paste a regenerated NAME.json, indented by three spaces, into the wavedrom
+directive after the page's ".. diagram: NAME" comment) from two pin logs of the test system (tb/gen_system.py, RISTRETTO_PINLOG): one of
+cycles.s, one of tests/dma.s. extract.sh runs the whole flow.
 
 A log has one line per quarter core cycle (sampled 10 ns after each pin clock edge). Each example is found by its
 shape (bus cycle kind, length, beats, direction), and the window starts one core cycle before it. Strobes, n_wait and
@@ -119,7 +120,18 @@ def save(name, title, signal, edges, foot=None):
     d = {'signal': signal, 'edge': edges, 'head': {'text': title}, 'config': {'hscale': 1}}
     if foot: d['foot'] = {'text': foot}
     with open(os.path.join(OUT, name + '.json'), 'w') as f:
-        f.write(json.dumps(d, indent=1) + '\n')
+        f.write(fmt(d))
+
+
+def fmt(d):
+    """WaveDrom source with one signal (and one edge) per line, as the book's pages hold it"""
+    out = ['{"signal": [']
+    out += ['  ' + json.dumps(s) + (',' if i < len(d['signal']) - 1 else '') for i, s in enumerate(d['signal'])]
+    out.append(' ],')
+    rest = [k for k in d if k != 'signal']
+    for j, k in enumerate(rest):
+        out.append(' ' + json.dumps(k) + ': ' + json.dumps(d[k]) + (',' if j < len(rest) - 1 else ''))
+    return '\n'.join(out) + '\n}\n'
 
 
 def win(rows, e, n):

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Ristretto: a small implementation of the Brew ISA for the Anachron system (doc/spec.md and the book
-docs/cpu_espresso).
+Ristretto: a small implementation of the Brew ISA for the Anachron system (the book docs/cpu_espresso: spec.rst
+and the system pages).
 
-BrewV1Top's ports are the Anachron system's CPU interface (docs/cpu_espresso/pinout.md), so it drops into the Anachron FPGA system
+BrewV1Top's ports are the Anachron system's CPU interface (docs/cpu_espresso/pinout.rst), so it drops into the Anachron FPGA system
 (fpga_top.sv; tb/gen_system.py).
 The trace_* wires carry instruction retirement for test benches (tb/trace.sv); they have no pins.
 

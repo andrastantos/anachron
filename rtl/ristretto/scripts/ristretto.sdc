@@ -41,7 +41,7 @@ set_false_path -hold -from $ristretto_data_latches -through [get_pins -hierarchi
 # Configuration latches whose readers can't use them in the cycle they are written: the protection registers
 # (ex.csr.*: written in SCHEDULER mode only, read only by TASK-mode translation, which can't start before the next
 # cycle) and the DMA controller's limit and config (dma.*: the controller presents nothing new to the bus in that
-# cycle, dma.py) and spltbus_cfg (spl.*: written only while no split-bus request is active, docs/cpu_espresso/dma.md,
+# cycle, dma.py) and spltbus_cfg (spl.*: written only while no split-bus request is active, docs/cpu_espresso/dma.rst,
 # when its mask, test and bank bits act on nothing and its enable doesn't change n_dack_0, inactive either way). The
 # bus interface's and the timer's configuration latches are timed from their opening.
 set ristretto_cfg_2cycle {}

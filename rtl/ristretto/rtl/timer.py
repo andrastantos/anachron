@@ -1,5 +1,5 @@
 """
-Ristretto's timer (docs/cpu_espresso/timer.md; docs/cpu_espresso/impl_bus.md, "Timer").
+Ristretto's timer (docs/cpu_espresso/timer.rst; docs/cpu_espresso/impl_bus.rst, "Timer").
 
 A 32-bit counter that counts up every clock cycle from 0 to the limit and starts again at 0, so it reaches the limit
 every limit + 1 cycles; every write of the limit also restarts it at 0. While enabled, reaching the limit sets the

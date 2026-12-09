@@ -32,7 +32,6 @@ author = 'Andras Tantos'
 
 extensions = [
     'exec',
-    'myst_parser',
     'sphinxcontrib.wavedrom',
     'sphinx_rtd_theme',
     'sphinx.ext.todo',
@@ -65,15 +64,12 @@ html_theme = "sphinx_rtd_theme"
 html_static_path = ['_static']
 html_css_files = ['custom.css']
 
-myst_heading_anchors = 3
-
 # Static SVGs (scaled to the page width by the theme) instead of in-browser rendering
 render_using_wavedrompy = True
 wavedrom_html_jsinline = False
 
 source_suffix = {
     '.rst': 'restructuredtext',
-    '.md': 'markdown',
 }
 
 from docutils import nodes

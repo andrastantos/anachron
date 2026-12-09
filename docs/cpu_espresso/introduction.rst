@@ -33,13 +33,13 @@ documentation is archived in :code:`docs/cpu_espresso_v0`) and will take over it
 be small: two pipeline stages, a fetch unit that bursts instruction words into an 8-word queue and an execute stage
 that decodes, reads registers, computes and writes back in one cycle straight out of the queue. It integrates the
 DRAM / non-DRAM memory controller, a refresh generator, a DMA controller with split-bus operation and a timer, and it
-has about half the original core's area (see :doc:`uarch`).
+has about half the original core's area (see :doc:`results`).
 
 These pages describe what a system designer and system software see of the processor: :doc:`pinout`, :doc:`clock`,
 :doc:`boot`, the :doc:`memory interface and memory map <memory>` with its :doc:`bus cycles <external_bus_timing>`,
 :doc:`address_translation`, :doc:`exceptions`, the :doc:`CSRs <csr_summary>` and the integrated peripherals
-(:doc:`bus_interface`, :doc:`dma`, :doc:`timer`). The implementation follows: :doc:`uarch`, :doc:`impl_clocking`,
-:doc:`impl_bus` and :doc:`tried`.
+(:doc:`bus_interface`, :doc:`dma`, :doc:`timer`), and the :doc:`instruction_timing`. The implementation follows:
+:doc:`uarch`, :doc:`impl_clocking`, :doc:`impl_bus` and :doc:`tried`, then the :doc:`results` (area, timing, performance).
 
 The instructions Ristretto implements, with the Brew instruction-set simulator as the primary source, are listed in
-:code:`rtl/ristretto/doc/spec.md`.
+:doc:`spec`; the places where that simulator should say more are in :doc:`iss_followups`.

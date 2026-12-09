@@ -61,7 +61,7 @@ def iss_trace(elf, limit):
 def sim_trace(path):
     out = []
     for line in open(path):
-        pc, exc, wr, addr, data = line.split()
+        pc, exc, wr, addr, data = line.split()[:5]
         out.append((int(pc, 16), int(exc), (int(addr), int(data, 16)) if wr == "1" else None))
     return out
 

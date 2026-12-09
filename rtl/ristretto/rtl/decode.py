@@ -1,6 +1,6 @@
 """
 Ristretto's decoder (part of the execute stage): instruction length, immediate and instruction classes from the
-fetch queue's window, following the patterns of brew_sim_insn (doc/spec.md; '.' = anything but f), and the register
+fetch queue's window, following the patterns of brew_sim_insn (docs/cpu_espresso/spec.rst; '.' = anything but f), and the register
 file's read addresses.
 """
 try:

@@ -91,7 +91,7 @@ main:
 	mem16[$r2] <- $r1
 	.org 0x140
 	.hword 0xf061, 0x0000     # f06.: no such compare-with-zero, exc_unknown_inst (popcnt would do on Ristretto,
-	                          # but the ISS executes it: iss_followups.md 1)
+	                          # but the ISS executes it: docs/cpu_espresso/iss_followups.rst 1)
 	.org 0x180
 	$pc <- 0x1000
 	.org 0x1c0

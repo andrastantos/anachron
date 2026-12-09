@@ -11,6 +11,7 @@ Espresso Processor
    :caption: Contents:
 
    introduction
+   spec
    pinout
    clock
    boot
@@ -22,10 +23,13 @@ Espresso Processor
    bus_interface
    dma
    timer
+   instruction_timing
    uarch
    impl_clocking
    impl_bus
    tried
+   results
+   iss_followups
    dram_history
    eprom_history
    roadmap
