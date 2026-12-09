@@ -187,12 +187,14 @@ Reads of unimplemented CSRs return 0 and writes are ignored (the ISS aborts: :do
 External interface
 ------------------
 
-:code:`BrewV1Top`'s ports: :code:`clk`, :code:`rst`, :code:`dram` (:code:`ExternalBusIf`), :code:`drq[3:0]`, :code:`n_int`; build parameters include :code:`nram_base`, :code:`has_multiply`, :code:`has_shift`. The bus protocol is the one in :doc:`memory`: 8-bit data on both halves of the core cycle, DRAM row/column multiplexing, two banks, refresh, non-DRAM cycles with internal (address bits 31..28) and external (:code:`n_wait`) wait states. DMA outputs (:code:`n_dack`, :code:`tc`) are driven inactive while there is no DMA controller; :code:`drq` is ignored.
+:code:`BrewV1Top`'s ports: :code:`clk`, :code:`rst`, :code:`dram` (:code:`ExternalBusIf`), :code:`drq[3:0]`, :code:`n_int`; build parameters include :code:`nram_base`, :code:`has_multiply`, :code:`has_shift`, :code:`dma_channels`, :code:`refresh`, :code:`timer` and :code:`split_bus` (:doc:`uarch`, "Parameters"). The bus protocol is the one in :doc:`memory`: 8-bit data on both halves of the core cycle, DRAM row/column multiplexing, two banks, refresh, non-DRAM cycles with internal (address bits 31..28) and external (:code:`n_wait`) wait states. The DMA pins (:code:`drq`, :code:`n_dack`, :code:`tc`) belong to the DMA controller (:doc:`dma`); in a build without one (:code:`dma_channels` 0) :code:`n_dack` and :code:`tc` stay inactive and :code:`drq` is ignored, except :code:`drq_0` as the split-bus request.
 
-Extension points (for the timer, DMA and event counters later)
----------------------------------------------------------------
+Extension points
+----------------
 
-* A CSR port: address, read/write strobes, write data, read data with a "claimed" flag, for blocks outside the core.
-* A bus-master request port into the bus interface's arbiter, for a DMA controller.
-* An interrupt input next to :code:`n_int`, for internal sources.
-* Event strobes (instruction retired, fetch, branch taken, …) as named outputs of the core, unused for now.
+The core's hooks for blocks outside it, and what uses them:
+
+* A CSR port (address, read/write strobes, write data, read data with a "claimed" flag): the DMA controller (0x0300 … 0x0310), the timer (0x0400 … 0x0402) and split-bus support (0x0500), each with its own copy of the port, their read data and claims ORed.
+* A bus-master request port into the bus interface's arbiter: the DMA controller.
+* Interrupt inputs ORed with the synchronized :code:`n_int`: the DMA controller's and the timer's.
+* Retirement strobes (instruction retired, its address, exception, register write): used by the test benches' lockstep trace; event counters (not implemented) would count them.

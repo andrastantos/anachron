@@ -30,6 +30,7 @@ Espresso Processor
    tried
    results
    iss_followups
+   open_work
    dram_history
    eprom_history
    roadmap

@@ -42,4 +42,4 @@ These pages describe what a system designer and system software see of the proce
 :doc:`uarch`, :doc:`impl_clocking`, :doc:`impl_bus` and :doc:`tried`, then the :doc:`results` (area, timing, performance).
 
 The instructions Ristretto implements, with the Brew instruction-set simulator as the primary source, are listed in
-:doc:`spec`; the places where that simulator should say more are in :doc:`iss_followups`.
+:doc:`spec`; the places where that simulator should say more are in :doc:`iss_followups`. What is left before Ristretto replaces Espresso, and what is unfinished in it, is in :doc:`open_work`.
