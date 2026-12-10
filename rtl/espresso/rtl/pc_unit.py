@@ -55,7 +55,10 @@ class PcUnit(Module):
             self.is_jmp_e, self.e,
             self.is_reg_target, self.rb,
             default_port=pc_rel)                                # branches
-        new_pc = Select(self.wr_ind, Select(self.s_jump, pc_next, jmp_target), self.load_word)
+        # a memory-indirect jump takes the loaded word, except `$tpc <- mem32` in SCHEDULER mode, which only loads $tpc
+        # (below) and continues with the next instruction
+        ind_to_pc = self.wr_ind & ~(self.set_tpc & ~task_mode)
+        new_pc = Select(ind_to_pc, Select(self.s_jump, pc_next, jmp_target), self.load_word)
 
         # exceptions: TASK mode -> SCHEDULER at $spc; SCHEDULER mode -> restart at 0
         exc = self.exc

@@ -20,10 +20,10 @@ Espresso V0's RTL, with Bica (Espresso V0 with an instruction cache, built on it
      - Redo the cache study on the current fetch unit if wanted
    * - Simulator :code:`--model espresso` (memory map, devices, CSRs)
      - Describes the Anachron system, not the core
-     - Keep the name or rename it (:code:`anachron`). Its gaps are in :doc:`iss_followups`
-   * - Simulator :code:`--timing=espresso` (:code:`espresso-timing.c`, :code:`espresso-decode.def` generated from :code:`rtl/espresso_v0/decode.py`) and :code:`--timing=bica`
-     - Cycle-exact port of Espresso V0's control logic
-     - Replace with a model of the current core, which would be much simpler (two stages; the costs are in :doc:`instruction_timing`)
+     - Done 2026-12-09: follows the current core (:doc:`iss_followups`). Name kept
+   * - Simulator :code:`--timing=espresso` and :code:`--timing=bica`
+     - Was a cycle-exact port of Espresso V0's control logic
+     - Done 2026-12-09: :code:`--timing=espresso` is a port of the current core's RTL, exact for every instruction of the test bench's directed, random and opt-kernel programs; :code:`--timing=bica` stays on the :code:`bica` branch
    * - GCC :code:`-mtune=espresso`, :code:`-mtune=bica`, the :code:`espresso.md` pipeline description (used for every :code:`-mtune`), :code:`__BREW_TUNE_ESPRESSO__`
      - Costs and scheduling tuned to Espresso V0's 3-cycle result latency, 10-cycle taken branches and fetch behaviour
      - Re-tune :code:`-mtune=espresso` for the current core (:doc:`instruction_timing`: 1-cycle results, 4-6 cycle taken branches, 9-cycle multiply)
@@ -81,7 +81,7 @@ Unfinished in Espresso
    * - Item
      - State
    * - The :code:`sw_new` ROM
-     - Never run on Espresso. On Espresso V0's RTL test bench it ended after ~160 µs with exit code :code:`x` (not investigated); on the ISS the :code:`espresso` model lacks :code:`bus_if_cfg_reg` (:doc:`iss_followups`, item 7) and the 0xffff_fc00 DRAM alias it uses.
+     - Never run on Espresso. On Espresso V0's RTL test bench it ended after ~160 µs with exit code :code:`x` (not investigated); on the ISS the :code:`espresso` model has :code:`bus_if_cfg_reg` since 2026-12-09 but not the 0xffff_fc00 DRAM alias it uses.
    * - Event counters
      - Not implemented: the CSRs 0x8100 … 0x8110 read 0 (:doc:`spec`). The retirement strobes and the CSR extension port are the hooks.
    * - FPGA multiplier
