@@ -26,7 +26,7 @@ Espresso V0's RTL, with Bica (Espresso V0 with an instruction cache, built on it
      - Done 2026-12-09: :code:`--timing=espresso` is a port of the current core's RTL, exact for every instruction of the test bench's directed, random and opt-kernel programs; :code:`--timing=bica` stays on the :code:`bica` branch
    * - GCC :code:`-mtune=espresso`, :code:`-mtune=bica`, the :code:`espresso.md` pipeline description (used for every :code:`-mtune`), :code:`__BREW_TUNE_ESPRESSO__`
      - Costs and scheduling tuned to Espresso V0's 3-cycle result latency, 10-cycle taken branches and fetch behaviour
-     - Re-tune :code:`-mtune=espresso` for the current core (:doc:`instruction_timing`: 1-cycle results, 4-6 cycle taken branches, 9-cycle multiply)
+     - Done 2026-12-10 (brew-gcc :code:`brew-base` :code:`e5e9aebfedb`): :code:`espresso.md` describes the current core (:doc:`instruction_timing`), a pass after the second scheduler moves a load, store or multiply next to the following taken branch, where it costs less; no scheduling before register allocation, register renaming after it; costs and block layout rechecked and unchanged. Opt kernels 0.45% (-O2) / 0.35% (-Os) fewer cycles. :code:`-mtune=bica` stays on the :code:`bica` branch
    * - Espresso V0's test rig (:code:`rig.py`, :code:`test_cpu_bct.py`, the Python :code:`assembler.py`) and the timing harness
      - Espresso V0 only
      - Archived with it in :code:`rtl/espresso_v0`
