@@ -3,8 +3,8 @@
 # The scheduler (DRAM 0x08000000) sets the protection registers: code base 0x08004000, data base 0x08006000, both
 # limits 0x400 (logical pages 0 and 1: 2 KB). Each task snippet (section .task, linked at physical 0x08004000, i.e.
 # logical 0) is entered with $tpc <- entry; stm and ends in an exception; the scheduler then reads ecause, eaddr and
-# $tpc into registers (the lockstep comparison checks them). Not tested here because the ISS differs: exceptions in
-# SCHEDULER mode, TASK-mode access to the protection CSRs, woi, interrupts.
+# $tpc into registers (the lockstep comparison checks them). Elsewhere: exceptions in SCHEDULER mode and every
+# instruction word in both modes (gen_allinsn.py), woi and interrupts (timer.s).
 	.section .reset,"ax"
 	.global _start
 _start:
