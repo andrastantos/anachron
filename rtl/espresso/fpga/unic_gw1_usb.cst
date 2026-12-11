@@ -1,0 +1,82 @@
+// Espresso on the UNiC board_gw1_usb (unic/board_gw1_usb, GW1NR-LV9QN88C6/I5): package pin (docs/cpu_espresso/pinout.rst)
+// -> UNiC socket pin -> 2N7002 pass gate -> FPGA ball, from the board's schematic (the same balls as unic/cores/
+// pin_constraints.cst). Socket pins 20 (GND) and 40 (VCC) reach balls 71 and 19 the same way; leave those unused.
+// Socket pin 28 (sys_clk) is ball 11, a global clock input (GCLKT_6). Regenerate with fpga/unic_pins.py.
+IO_LOC  "a[0]" 29;  // socket pin 1, a0, IOB13A
+IO_PORT "a[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[1]" 30;  // socket pin 2, a1, IOB13B
+IO_PORT "a[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[2]" 27;  // socket pin 3, a2, IOB11A
+IO_PORT "a[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[3]" 28;  // socket pin 4, a3, IOB11B
+IO_PORT "a[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[4]" 26;  // socket pin 5, a4, IOB8B
+IO_PORT "a[4]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[5]" 25;  // socket pin 6, a5, IOB8A
+IO_PORT "a[5]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[6]" 47;  // socket pin 7, a6, IOB43B
+IO_PORT "a[6]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[7]" 48;  // socket pin 8, a7, IOR24B
+IO_PORT "a[7]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[8]" 70;  // socket pin 9, a8, IOT41B
+IO_PORT "a[8]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[9]" 69;  // socket pin 10, a9, IOT42A
+IO_PORT "a[9]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "a[10]" 73;  // socket pin 11, a10, IOT39A
+IO_PORT "a[10]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "d[0]" 50;  // socket pin 12, d0, IOR22B
+IO_PORT "d[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "d[1]" 72;  // socket pin 13, d1, IOT39B
+IO_PORT "d[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "d[2]" 63;  // socket pin 14, d2, IOR5A/RPLL_T_IN
+IO_PORT "d[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "d[3]" 68;  // socket pin 15, d3, IOT42B
+IO_PORT "d[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "d[4]" 54;  // socket pin 16, d4, IOR15A/DIN/CLKHOLD_N
+IO_PORT "d[4]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "d[5]" 53;  // socket pin 17, d5, IOR15B/DOUT/WE_N
+IO_PORT "d[5]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "d[6]" 51;  // socket pin 18, d6, IOR17B/GCLKC_3
+IO_PORT "d[6]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "d[7]" 49;  // socket pin 19, d7, IOR24A
+IO_PORT "d[7]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+// socket pin 20: GND, ball 71 (IOT41A): not used
+IO_LOC  "n_ras_a" 75;  // socket pin 21, n_ras_a, IOT38A
+IO_PORT "n_ras_a" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "n_ras_b" 77;  // socket pin 22, n_ras_b, IOT37A
+IO_PORT "n_ras_b" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "n_cas_0" 80;  // socket pin 23, n_cas_0, IOT12A
+IO_PORT "n_cas_0" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "n_cas_1" 82;  // socket pin 24, n_cas_1, IOT11A
+IO_PORT "n_cas_1" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "n_nren" 83;  // socket pin 25, n_nren, IOT10B
+IO_PORT "n_nren" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "n_we" 85;  // socket pin 26, n_we, IOT8B
+IO_PORT "n_we" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "n_wait" 3;  // socket pin 27, n_wait, IOL2A
+IO_PORT "n_wait" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "sys_clk" 11;  // socket pin 28, sys_clk, IOL15A/GCLKT_6
+IO_PORT "sys_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "n_rst" 81;  // socket pin 29, n_rst, IOT11B
+IO_PORT "n_rst" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "n_int" 74;  // socket pin 30, n_int, IOT38B
+IO_PORT "n_int" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "drq[0]" 86;  // socket pin 31, drq_0, IOT8A
+IO_PORT "drq[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "n_dack[0]" 84;  // socket pin 32, n_dack_0, IOT10A
+IO_PORT "n_dack[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "drq[1]" 13;  // socket pin 33, drq_1, IOL22A
+IO_PORT "drq[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "n_dack[1]" 14;  // socket pin 34, n_dack_1, IOL22B
+IO_PORT "n_dack[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "drq[2]" 15;  // socket pin 35, drq_2, IOL26A
+IO_PORT "drq[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "n_dack[2]" 16;  // socket pin 36, n_dack_2, IOL26B
+IO_PORT "n_dack[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "drq[3]" 20;  // socket pin 37, drq_3, IOB4B
+IO_PORT "drq[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "n_dack[3]" 18;  // socket pin 38, n_dack_3, IOB2B
+IO_PORT "n_dack[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "dma_tc" 17;  // socket pin 39, dma_tc, IOB2A
+IO_PORT "dma_tc" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+// socket pin 40: VCC, ball 19 (IOB4A): not used
