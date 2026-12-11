@@ -82,7 +82,7 @@ class Execute(GenericModule):
 
     def construct(self, has_multiply: bool = True, has_shift: bool = True, rf_latches: bool = True,
                   clock_gating: bool = True, load_latches: bool = True, csr_latches: bool = True,
-                  mul_bits: int = 1):
+                  mul_bits: int = 1, dsp_mul: bool = False, rf_ram: str = ""):
         self.has_multiply = has_multiply
         self.has_shift = has_shift
         self.rf_latches = rf_latches
@@ -90,6 +90,8 @@ class Execute(GenericModule):
         self.load_latches = load_latches
         self.csr_latches = csr_latches      # configuration registers in latches (two-phase CSR writes always)
         self.mul_bits = mul_bits            # multiplier bits per step: 32 / mul_bits steps (alu.py, mem_unit.py)
+        self.dsp_mul = dsp_mul              # FPGA builds: the product from the tool's multiplier, same steps (mem_unit.py)
+        self.rf_ram = rf_ram                # FPGA builds: register file in LUT RAM or block RAM (regfile.py)
 
     def body(self):
         fd, fc, fb, fa = fields(self.w0)
@@ -124,7 +126,7 @@ class Execute(GenericModule):
         d = dc.dec
 
         # ---- register file
-        rf = RegFile(latches=self.rf_latches)
+        rf = RegFile(latches=self.rf_latches, ram=self.rf_ram)
         rf.ra_addr <<= d.ra_addr
         # with configuration latches the reset writes them through the CSR write data ($rB): index 15 reads 0
         rf.rb_addr <<= Select(self.rst, d.rb_addr, 15) if self.csr_latches else d.rb_addr
@@ -132,8 +134,9 @@ class Execute(GenericModule):
         rb = rf.rb_data
 
         # ---- units
-        mem = MemUnit(clock_gating=self.clock_gating, load_latches=self.load_latches, mul_bits=self.mul_bits)
-        alu = Alu(has_shift=self.has_shift, mul_bits=self.mul_bits)
+        mem = MemUnit(clock_gating=self.clock_gating, load_latches=self.load_latches, mul_bits=self.mul_bits,
+                      dsp_mul=self.dsp_mul)
+        alu = Alu(has_shift=self.has_shift, mul_bits=self.mul_bits, dsp_mul=self.dsp_mul)
         alu.w0 <<= self.w0
         alu.dec <<= d
         alu.ra <<= ra
@@ -213,6 +216,7 @@ class Execute(GenericModule):
         mem.in_mul <<= in_mul
         mem.sum <<= sum
         mem.rb <<= rb
+        mem.op_x <<= alu.op_x
         mem.op_y <<= alu.op_y
         mem.task_mode <<= task_mode
         mem.dmem_base <<= csr.dmem_base
@@ -258,7 +262,7 @@ class Execute(GenericModule):
             default_port=pcu.pc_next)                          # call: $lr
         wr_data <<= SelectFirst(
             single, single_val,
-            mem.mul_done, sum,
+            mem.mul_done, mem.mul_res,
             wr_ind, pcu.pc_next,
             sc_end, Select(mem.sc_fail, 0, 1),
             default_port=mem.load_val)

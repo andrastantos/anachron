@@ -13,13 +13,18 @@ register being written in that cycle gets wr_data_r (bypass), so the write is in
 file behaves as the flip-flop version does.
 
 latches=False: 15 x 32 flip-flops with an enable each.
+
+ram="distributed" / "block" (FPGA builds only, with latches=False): the storage is an FPGA memory, LUT RAM or block
+RAM (fpga_ram.RegFileRam; block RAM reads in the middle of the cycle).
 """
 try:
     from .rt_types import *
     from .cells import latch_enable
+    from .fpga_ram import RegFileRam
 except ImportError:
     from rt_types import *
     from cells import latch_enable
+    from fpga_ram import RegFileRam
 
 
 class RegFile(GenericModule):
@@ -37,10 +42,22 @@ class RegFile(GenericModule):
     wr_addr = Input(RegAddr)
     wr_data = Input(Data)
 
-    def construct(self, latches: bool = True):
+    def construct(self, latches: bool = True, ram: str = ""):
+        assert not (latches and ram)
         self.latches = latches
+        self.ram = ram
 
     def body(self):
+        if self.ram:
+            m = RegFileRam(style=self.ram)
+            m.wr_en <<= self.wr_en
+            m.wr_addr <<= self.wr_addr
+            m.wr_data <<= self.wr_data
+            m.ra_addr <<= self.ra_addr
+            m.rb_addr <<= self.rb_addr
+            self.ra_data <<= m.ra_data
+            self.rb_data <<= m.rb_data
+            return
         regs = [Wire(Data) for _ in range(15)]
         if not self.latches:
             for i in range(15):

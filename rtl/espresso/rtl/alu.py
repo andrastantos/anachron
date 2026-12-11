@@ -51,14 +51,16 @@ class Alu(GenericModule):
     mul_acc = Input(Data)
     mul_y = Input(Data)
 
+    op_x = Output(Data)
     op_y = Output(Data)
     ones_a = Output(Data)                # the A field as a 4-bit ones' complement immediate: -7 .. 7
     sum = Output(Unsigned(33))
     logic_res = Output(Data)
     shift_res = Output(Data)
 
-    def construct(self, has_shift: bool = True, mul_bits: int = 1):
+    def construct(self, has_shift: bool = True, mul_bits: int = 1, dsp_mul: bool = False):
         self.has_shift = has_shift
+        self.dsp_mul = dsp_mul            # the product comes from mem_unit.py's multiplier: no multiply steps here
         assert mul_bits in (1, 2, 4, 8, 16, 32)
         self.mul_bits = mul_bits          # multiplier bits per step: 32 / mul_bits steps
 
@@ -87,6 +89,7 @@ class Alu(GenericModule):
             short_form, e,
             d.is_tiny_add, ones_a,
             default_port=rb)
+        self.op_x <<= op_x
         self.op_y <<= op_y
         self.logic_res <<= Select(fc[1:0], 0, op_x ^ op_y, op_x | op_y, op_x & op_y)
 
@@ -99,7 +102,7 @@ class Alu(GenericModule):
         # the shared adder adds: one carry chain per step, as with k = 1 (an adder for the partial product followed
         # by the accumulating one was two chains in series: too slow at the slow corner)
         k = self.mul_bits
-        if k > 1:
+        if k > 1 and not self.dsp_mul:
             def sel(bit, v):
                 return Select(bit, 0, v)
             ops = [concat(self.mul_acc[31 - k:0], f"{k}'b0")] if k < 32 else []
@@ -122,17 +125,28 @@ class Alu(GenericModule):
                 ops = nxt
             mul_x, mul_y = ops
         adder = Adder()
-        adder.x <<= SelectFirst(
-            self.in_mul, (concat(self.mul_acc[30:0], "1'b0") if k == 1 else mul_x),
-            d.is_mem, mem_base,
-            d.is_cmp, rb,
-            default_port=op_x)
-        adder.y <<= SelectFirst(
-            self.in_mul, (Select(self.mul_y[31], 0, op_x) if k == 1 else mul_y),
-            d.is_mem, mem_ofs,
-            d.is_cmp, ra,
-            default_port=op_y)
-        adder.sub <<= ~self.in_mul & (d.is_cmp | (d.is_addsub & (fc == 5)))
+        if self.dsp_mul:
+            adder.x <<= SelectFirst(
+                d.is_mem, mem_base,
+                d.is_cmp, rb,
+                default_port=op_x)
+            adder.y <<= SelectFirst(
+                d.is_mem, mem_ofs,
+                d.is_cmp, ra,
+                default_port=op_y)
+            adder.sub <<= d.is_cmp | (d.is_addsub & (fc == 5))
+        else:
+            adder.x <<= SelectFirst(
+                self.in_mul, (concat(self.mul_acc[30:0], "1'b0") if k == 1 else mul_x),
+                d.is_mem, mem_base,
+                d.is_cmp, rb,
+                default_port=op_x)
+            adder.y <<= SelectFirst(
+                self.in_mul, (Select(self.mul_y[31], 0, op_x) if k == 1 else mul_y),
+                d.is_mem, mem_ofs,
+                d.is_cmp, ra,
+                default_port=op_y)
+            adder.sub <<= ~self.in_mul & (d.is_cmp | (d.is_addsub & (fc == 5)))
         self.sum <<= adder.sum
 
         if self.has_shift:

@@ -7,7 +7,9 @@
 # tests/dma.s, four seeds), the split-bus test (tb/split_test.py, tests/split.s: four seeds with the external master
 # inferring the grant, two with it watching n_dack_0), and the self-checking programs the ISS can't run
 # (tb/selftest.py: tests/timer.s), for both the 1.5 um configuration and the FPGA one
-# (results/*-fpga.txt). VARIANTS="asic fpga" (the default) picks a subset. Results in build/results/.
+# (results/*-fpga.txt), and the FPGA one with its FPGA memories and multiplier (fpgaram: DSP multiplier, block-RAM
+# register file, LUT-RAM fetch queue; results/*-fpgaram.txt) and with a LUT-RAM register file instead (fpgalut).
+# VARIANTS="asic fpga fpgaram fpgalut" (the default) picks a subset. Results in build/results/.
 # The ISS is ~/brew-toolset's, or $ESPRESSO_ISS (tb/run.py): it must have the Espresso system model of
 # brew-binutils-gdb bcd83660181 or later.
 set -e
@@ -19,12 +21,17 @@ rm -f $B/sys/sim_top.sv                 # regenerate the test system (tb/gen_sys
 for s in $(seq 1 $N); do python3 $R/tests/gen_random.py $s > $B/rnd/r$s.s; done
 for m in sched task; do for g in $(seq 0 15); do python3 $R/tests/gen_allinsn.py $m $g > $B/allinsn/$m-$g.s; done; done
 $R/tests/build_opt.sh $B/opt -O2
-# Two variants: the 1.5 um configuration (latch register file and queue, clock gating: the defaults) and the FPGA one
-# (all three off: plain flip-flops, no library cells), each with its own generated RTL and simulator.
-for V in ${VARIANTS:-asic fpga}; do
+# Variants: the 1.5 um configuration (latch register file and queue, clock gating: the defaults) and the FPGA one
+# (all three off: plain flip-flops, no library cells), and fpgaram (the FPGA one with dsp_mul, rf_ram 2, queue_ram 1),
+# each with its own generated RTL and simulator.
+for V in ${VARIANTS:-asic fpga fpgaram fpgalut}; do
   DEF=""
-  if [ $V = asic ]; then SV=espresso.sv; OBJ=obj-espresso; ARGS=""; SUF=""
-  else SV=espresso-fpga.sv; OBJ=obj-espresso-fpga; ARGS="8 4 0 0 0 0 4 1 1 0 4 0"; SUF="-fpga"; fi
+  case $V in
+    asic) SV=espresso.sv; OBJ=obj-espresso; ARGS=""; SUF="";;
+    fpga) SV=espresso-fpga.sv; OBJ=obj-espresso-fpga; ARGS="8 4 0 0 0 0 4 1 1 0 4 0"; SUF="-fpga";;
+    fpgaram) SV=espresso-fpgaram.sv; OBJ=obj-espresso-fpgaram; ARGS="8 4 0 0 0 0 4 1 1 0 4 0 1 1 2 1"; SUF="-fpgaram";;
+    fpgalut) SV=espresso-fpgalut.sv; OBJ=obj-espresso-fpgalut; ARGS="8 4 0 0 0 0 4 1 1 0 4 0 1 1 1 1"; SUF="-fpgalut";;
+  esac
   (cd $B && python3 $R/rtl/espresso.py $SV $ARGS > gen$SUF.log 2>&1)
   $R/tb/build_sim.sh $B/$SV $B/$OBJ +define+ESPRESSO_TRACE $DEF
   SIM="--sim $B/$OBJ/simv"
@@ -47,7 +54,7 @@ for V in ${VARIANTS:-asic fpga}; do
 done
 # the variants must run every program in the same number of cycles
 for f in directed random allinsn opt; do
-  for S in -fpga; do
+  for S in -fpga -fpgaram -fpgalut; do
     [ -f $B/results/$f$S.txt ] && [ -f $B/results/$f.txt ] || continue
     cmp -s <(awk '{print $2, $4}' $B/results/$f.txt) <(awk '{print $2, $4}' $B/results/$f$S.txt) \
       && echo "$f: same cycle counts in asic and ${S#-}" || echo "$f: CYCLE COUNTS DIFFER between asic and ${S#-}"

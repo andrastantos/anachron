@@ -19,9 +19,11 @@ out of the queue's first three entries (no instruction register).
 try:
     from .rt_types import *
     from .cells import latch_enable
+    from .fpga_ram import QueueRam
 except ImportError:
     from rt_types import *
     from cells import latch_enable
+    from fpga_ram import QueueRam
 
 
 class Fetch(GenericModule):
@@ -52,12 +54,14 @@ class Fetch(GenericModule):
     count = Output(Unsigned(4))          # valid words in the queue (0 .. queue_words)
     pop = Input(Unsigned(2))             # words the execute stage consumes this cycle
 
-    def construct(self, queue_words: int = 8, min_burst: int = 4, latches: bool = True):
+    def construct(self, queue_words: int = 8, min_burst: int = 4, latches: bool = True, ram: bool = False):
         assert queue_words in (4, 8), "queue_words must be 4 or 8"
         assert 1 <= min_burst <= queue_words
         self.queue_words = queue_words
         self.latches = latches
         self.min_burst = min_burst
+        assert not (ram and (latches or queue_words != 8))
+        self.ram = ram                    # FPGA builds: LUT RAM (fpga_ram.QueueRam), one copy per window word
 
     def body(self):
         n = self.queue_words
@@ -130,7 +134,9 @@ class Fetch(GenericModule):
         rd_ptr = Wire(Ptr)
         words = [Wire(Half) for _ in range(n)]
         avs = [Wire(logic) for _ in range(n)]
-        if self.latches:
+        if self.ram:
+            pass
+        elif self.latches:
             # Latches, transparent from E1 to Q3 (while clk_b is high). Their enables (response valid, drop,
             # av_push, the write pointer) all come from flip-flops, so they have settled before E1; the redirect
             # (late, from the execute stage) is left out: a word written into an entry that a redirect empties is
@@ -153,6 +159,22 @@ class Fetch(GenericModule):
 
         def at(k):
             return (rd_ptr + k)[pbits-1:0]
+        if self.ram:
+            q = QueueRam()
+            q.wr_en <<= push
+            q.wr_addr <<= wr_ptr
+            q.wr_data <<= concat(av_push, self.bus_rsp.data)
+            q.rd_addr_0 <<= at(0)
+            q.rd_addr_1 <<= at(1)
+            q.rd_addr_2 <<= at(2)
+            self.w0 <<= q.rd_data_0[15:0]
+            self.w1 <<= q.rd_data_1[15:0]
+            self.w2 <<= q.rd_data_2[15:0]
+            self.av0 <<= q.rd_data_0[16]
+            self.av1 <<= q.rd_data_1[16]
+            self.av2 <<= q.rd_data_2[16]
+            self.count <<= count
+            return
         self.w0 <<= Select(at(0), *words)
         self.w1 <<= Select(at(1), *words)
         self.w2 <<= Select(at(2), *words)

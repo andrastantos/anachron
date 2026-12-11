@@ -9,9 +9,11 @@ The trace_* wires carry instruction retirement for test benches (tb/trace.sv); t
 
     python3 espresso.py OUT.sv [queue_words] [min_burst] [rf_latches 0/1] [queue_latches 0/1] [clock_gating 0/1]
         [load_latches 0/1] [dma_channels N] [refresh 0/1] [timer 0/1] [csr_latches 0/1] [mul_bits N]
-        [gated_clocks 0/1] [split_bus 0/1]   generate SystemVerilog (FPGA builds: rf_latches to load_latches 0 and gated_clocks 0,
+        [gated_clocks 0/1] [split_bus 0/1] [dsp_mul 0/1] [rf_ram 0/1/2] [queue_ram 0/1]   generate SystemVerilog (FPGA builds: rf_latches to load_latches 0 and gated_clocks 0,
         e.g. `8 4 0 0 0 0 4 1 1 0 4 0`; dma_channels 0 leaves the DMA controller out, refresh 0 the refresh
-        generator, timer 0 the timer)
+        generator, timer 0 the timer; FPGA builds only: dsp_mul 1 takes the product from the tool's multiplier
+        (DSP blocks) with the same multiply timing, rf_ram 1 / 2 puts the register file in LUT RAM / block RAM,
+        queue_ram 1 the fetch queue in LUT RAM: fpga_ram.py)
 
 The clk pin carries twice the core clock's frequency: 16 MHz for an 8 MHz core (cells.py, "Clocking").
 """
@@ -48,7 +50,8 @@ class BrewV1Top(GenericModule):
                   queue_words: int = 8, min_burst: int = 4, rf_latches: bool = True, queue_latches: bool = True,
                   clock_gating: bool = True, load_latches: bool = True,
                   dma_channels: int = 4, refresh: bool = True, timer: bool = True, csr_latches: bool = True,
-                  mul_bits: int = 4, gated_clocks: bool = True, split_bus: bool = True):
+                  mul_bits: int = 4, gated_clocks: bool = True, split_bus: bool = True,
+                  dsp_mul: bool = False, rf_ram: int = 0, queue_ram: bool = False):
         # page_bits is accepted and ignored (an older parameter of the system's CPU); Espresso's bursts stop at
         # 512-byte DRAM pages
         self.nram_base = nram_base
@@ -73,6 +76,11 @@ class BrewV1Top(GenericModule):
         # gating off: they need clk_b and gated clocks.
         self.gated_clocks = gated_clocks
         self.split_bus = split_bus          # split-bus operation of channel 0's pins (split_bus.py)
+        # FPGA memories and multiplier (fpga_ram.py, mem_unit.py): FPGA builds only (gated_clocks 0)
+        self.dsp_mul = dsp_mul
+        self.rf_ram = {0: "", 1: "distributed", 2: "block"}[int(rf_ram)]
+        self.queue_ram = queue_ram
+        assert not (dsp_mul or rf_ram or queue_ram) or not gated_clocks, "dsp_mul, rf_ram and queue_ram need gated_clocks 0"
         assert gated_clocks or not (rf_latches or queue_latches or clock_gating or load_latches), \
             "gated_clocks 0 needs rf_latches, queue_latches, clock_gating and load_latches 0"
         # FPGA builds: rf_latches, queue_latches, clock_gating and load_latches all False (plain flip-flops, no
@@ -119,10 +127,11 @@ class BrewV1Top(GenericModule):
         bus = BusIf(nram_base=self.nram_base, refresh=self.refresh, cfg_latches=self.csr_latches, gating=self.clock_gating)
         bus.clk16 <<= self.clk
         bus.phase <<= ph.phase
-        fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches)
+        fetch = Fetch(queue_words=self.queue_words, min_burst=self.min_burst, latches=self.queue_latches,
+                      ram=self.queue_ram)
         ex = Execute(has_multiply=self.has_multiply, has_shift=self.has_shift, rf_latches=self.rf_latches,
                      clock_gating=self.clock_gating, load_latches=self.load_latches, csr_latches=self.csr_latches,
-                     mul_bits=self.mul_bits)
+                     mul_bits=self.mul_bits, dsp_mul=self.dsp_mul, rf_ram=self.rf_ram)
 
         self.dram <<= bus.dram
         bus.fetch_req <<= fetch.bus_req
@@ -251,8 +260,9 @@ if __name__ == "__main__":
         kw["clock_gating"] = args[5] != "0"
     if len(args) > 6:
         kw["load_latches"] = args[6] != "0"
-    names = ["dma_channels", "refresh", "timer", "csr_latches", "mul_bits", "gated_clocks", "split_bus"]
+    names = ["dma_channels", "refresh", "timer", "csr_latches", "mul_bits", "gated_clocks", "split_bus", "dsp_mul",
+             "rf_ram", "queue_ram"]
     for k, name in enumerate(names):
         if len(args) > 7 + k:
-            kw[name] = int(args[7 + k]) if name in ("dma_channels", "mul_bits") else args[7 + k] != "0"
+            kw[name] = int(args[7 + k]) if name in ("dma_channels", "mul_bits", "rf_ram") else args[7 + k] != "0"
     gen(args[0] if args else "espresso.sv", **kw)
