@@ -362,9 +362,12 @@ wrapper of an FPGA build. It provides the driver enables and, where it needs the
    * - :code:`n_ras_a`, :code:`n_ras_b`
      - :code:`n_ras_x_en`
      - during a bus-master grant (both) and a split-bus grant (the selected bank; both in single-bank operation)
-   * - :code:`n_dack_x`, :code:`dma_tc`, :code:`bus_en`
+   * - :code:`n_dack_x`, :code:`dma_tc`
      - (none)
      - never: always driven
+
+:code:`bus_en` and the other enables are core outputs, not pins: the 40-pin package (:doc:`pinout`) has none of them. A bus
+master learns of its grant from its channel's :code:`n_dack_x`.
 
 The pad ring or wrapper turns off the drivers of the address, :code:`n_cas_x`, :code:`n_we` and :code:`n_nren` while :code:`bus_en` is low, of
 the data pins while :code:`data_out_en` is low, and of each :code:`n_ras_x` while its :code:`n_ras_x_en` is low. :code:`data_out_en` is always
