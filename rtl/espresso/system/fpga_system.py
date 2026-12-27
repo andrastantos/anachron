@@ -548,7 +548,7 @@ def sim():
                     col_addr += 1
                     if not first:
                         simulator.log(f"returning {self.brew_if.data_in}")
-                        ret_val.append(int(self.brew_if.data_in.sim_value.value))
+                        ret_val.append(int(self.brew_if.data_in.sim_value))
                         pass
                     first = False
                 if (col_addr & 1) == 0:
@@ -556,7 +556,7 @@ def sim():
                 else:
                     yield from wait_clk()
                 simulator.log(f"returning {self.brew_if.data_in}")
-                ret_val.append(int(self.brew_if.data_in.sim_value.value))
+                ret_val.append(int(self.brew_if.data_in.sim_value))
                 self.brew_if.n_cas_0 <<= 1
                 self.brew_if.n_cas_1 <<= 1
                 yield from wait_clk()
@@ -633,7 +633,7 @@ def sim():
                     col_addr += 1
                     if not first:
                         simulator.log(f"returning {self.brew_if.data_in}")
-                        ret_val.append(int(self.brew_if.data_in.sim_value.value))
+                        ret_val.append(int(self.brew_if.data_in.sim_value))
                         pass
                     first = False
                 if (col_addr & 1) == 0:
@@ -641,7 +641,7 @@ def sim():
                 else:
                     yield from wait_clk()
                 simulator.log(f"returning {self.brew_if.data_in}")
-                ret_val.append(int(self.brew_if.data_in.sim_value.value))
+                ret_val.append(int(self.brew_if.data_in.sim_value))
                 self.brew_if.n_cas_0 <<= 1
                 self.brew_if.n_cas_1 <<= 1
                 yield from wait_clk()
